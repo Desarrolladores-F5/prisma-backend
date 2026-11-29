@@ -35,6 +35,7 @@ describe('Seguridad - Mis Empresas Externas', () => {
     vi.mocked(Usuario.findByPk).mockResolvedValue({
       id: 10,
       activo: true,
+      rol_id: 4,
     } as any);
 
     vi.mocked(UsuarioEmpresaExterna.findAll)
@@ -73,6 +74,7 @@ describe('Seguridad - Mis Empresas Externas', () => {
     vi.mocked(Usuario.findByPk).mockResolvedValue({
       id: 10,
       activo: false,
+      rol_id: 4,
     } as any);
 
     await expect(
@@ -80,6 +82,53 @@ describe('Seguridad - Mis Empresas Externas', () => {
     ).rejects.toThrow(
       'Usuario sin autorización vigente.'
     );
+
+    expect(UsuarioEmpresaExterna.findAll)
+      .not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [1, 'administrador interno'],
+    [2, 'supervisor interno'],
+    [3, 'trabajador interno'],
+  ])(
+    'rechaza el rol %i (%s) antes de consultar vinculaciones',
+    async (rolId) => {
+      vi.mocked(Usuario.findByPk).mockResolvedValue({
+        id: 10,
+        activo: true,
+        rol_id: rolId,
+      } as any);
+
+      await expect(
+        obtenerMisEmpresasExternas(10)
+      ).rejects.toMatchObject({
+        estadoHttp: 403,
+        message: 'Esta operación es exclusiva para usuarios externos.',
+      });
+
+      expect(UsuarioEmpresaExterna.findAll)
+        .not.toHaveBeenCalled();
+
+      expect(Empresa.findAll)
+        .not.toHaveBeenCalled();
+    }
+  );
+
+  it('permite al rol externo 4 consultar sus vinculaciones', async () => {
+    const resultado = await obtenerMisEmpresasExternas(10);
+
+    expect(resultado).toEqual({ empresas: [] });
+
+    expect(Usuario.findByPk).toHaveBeenCalledWith(
+      10,
+      expect.objectContaining({
+        attributes: ['id', 'activo', 'rol_id'],
+      })
+    );
+
+    expect(UsuarioEmpresaExterna.findAll)
+      .toHaveBeenCalledOnce();
   });
 
   it('consulta únicamente vinculaciones activas del usuario', async () => {

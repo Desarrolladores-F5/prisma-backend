@@ -8,6 +8,10 @@ import {
   Empresa,
 } from '../models';
 
+import {
+  ROL_USUARIO_EXTERNO,
+} from '../middlewares/validarToken';
+
 export class ErrorConsultaMisEmpresasExternas extends Error {
   constructor(
     public readonly estadoHttp: number,
@@ -36,13 +40,17 @@ export interface ResultadoMisEmpresasExternas {
 /**
  * Consulta las empresas externas asociadas al usuario autenticado.
  *
- * Seguridad:
- * - El usuarioId debe provenir del JWT verificado.
- * - Solo se consideran usuarios activos.
- * - Solo se consideran vinculaciones activas.
- * - Solo se devuelven empresas activas.
- * - No se exponen datos privados de las empresas.
- * - Esta consulta no concede permisos sobre contratos.
+ * Reglas de seguridad:
+ *
+ * - La identidad proviene del JWT verificado.
+ * - Se consulta el rol vigente en MySQL.
+ * - Solamente usuarios con rol externo 4 pueden acceder.
+ * - Se rechazan usuarios inexistentes o inactivos.
+ * - Se consideran exclusivamente vinculaciones activas.
+ * - Se consideran exclusivamente empresas activas.
+ * - Se conserva el perfil real de cada vinculación.
+ * - No se conceden permisos administrativos adicionales.
+ * - No se exponen datos privados de otras empresas.
  */
 export const obtenerMisEmpresasExternas = async (
   usuarioId: number
@@ -55,13 +63,22 @@ export const obtenerMisEmpresasExternas = async (
   }
 
   const usuario = await Usuario.findByPk(usuarioId, {
-    attributes: ['id', 'activo'],
+    attributes: ['id', 'activo', 'rol_id'],
   });
 
   if (!usuario || usuario.activo !== true) {
     throw new ErrorConsultaMisEmpresasExternas(
       403,
       'Usuario sin autorización vigente.'
+    );
+  }
+
+  // Separación estricta entre usuarios internos y externos.
+  // El rol se obtiene desde MySQL, no desde parámetros del cliente.
+  if (Number(usuario.rol_id) !== ROL_USUARIO_EXTERNO) {
+    throw new ErrorConsultaMisEmpresasExternas(
+      403,
+      'Esta operación es exclusiva para usuarios externos.'
     );
   }
 
