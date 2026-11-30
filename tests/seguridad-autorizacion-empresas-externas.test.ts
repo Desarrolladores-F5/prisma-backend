@@ -30,6 +30,7 @@ describe('Seguridad de autorización de empresas externas', () => {
     vi.mocked(Usuario.findByPk).mockResolvedValue({
       id: 10,
       activo: true,
+      rol_id: 4,
     } as any);
 
     vi.mocked(ContratoExterno.findByPk).mockResolvedValue({
@@ -70,6 +71,41 @@ describe('Seguridad de autorización de empresas externas', () => {
     );
   });
 
+  it('consulta el rol vigente del usuario en MySQL', async () => {
+    await autorizarAdministradorContratoExterno(10, 50);
+
+    expect(Usuario.findByPk).toHaveBeenCalledWith(
+      10,
+      expect.objectContaining({
+        attributes: ['id', 'activo', 'rol_id'],
+      })
+    );
+  });
+
+  it.each([
+    [1, 'administrador interno'],
+    [2, 'supervisor interno'],
+    [3, 'trabajador interno'],
+  ])(
+    'rechaza el rol %i (%s) antes de consultar el contrato',
+    async (rolId) => {
+      vi.mocked(Usuario.findByPk).mockResolvedValue({
+        id: 10,
+        activo: true,
+        rol_id: rolId,
+      } as any);
+
+      await expect(
+        autorizarAdministradorContratoExterno(10, 50)
+      ).rejects.toMatchObject({
+        estadoHttp: 403,
+      });
+
+      expect(ContratoExterno.findByPk).not.toHaveBeenCalled();
+      expect(UsuarioEmpresaExterna.findOne).not.toHaveBeenCalled();
+    }
+  );
+
   it('rechaza identificadores inválidos', async () => {
     await expect(
       autorizarAdministradorContratoExterno(-1, 50)
@@ -96,6 +132,7 @@ describe('Seguridad de autorización de empresas externas', () => {
     vi.mocked(Usuario.findByPk).mockResolvedValue({
       id: 10,
       activo: false,
+      rol_id: 4,
     } as any);
 
     await expect(

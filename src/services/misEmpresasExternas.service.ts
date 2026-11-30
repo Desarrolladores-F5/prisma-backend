@@ -30,7 +30,7 @@ const idValido = (valor: unknown): valor is number =>
 export interface EmpresaExternaVinculada {
   empresaId: number;
   nombre: string;
-  perfil: 'administrador_externo' | 'trabajador';
+  perfil: 'administrador_externo';
 }
 
 export interface ResultadoMisEmpresasExternas {
@@ -38,19 +38,20 @@ export interface ResultadoMisEmpresasExternas {
 }
 
 /**
- * Consulta las empresas externas asociadas al usuario autenticado.
+ * Consulta exclusivamente las empresas que el usuario
+ * externo tiene autorización vigente para administrar.
  *
  * Reglas de seguridad:
- *
- * - La identidad proviene del JWT verificado.
- * - Se consulta el rol vigente en MySQL.
- * - Solamente usuarios con rol externo 4 pueden acceder.
- * - Se rechazan usuarios inexistentes o inactivos.
- * - Se consideran exclusivamente vinculaciones activas.
- * - Se consideran exclusivamente empresas activas.
- * - Se conserva el perfil real de cada vinculación.
- * - No se conceden permisos administrativos adicionales.
- * - No se exponen datos privados de otras empresas.
+ * - La identidad proviene del JWT previamente verificado.
+ * - Se comprueba el rol vigente directamente en MySQL.
+ * - Solamente se permite el rol global 4.
+ * - El usuario debe existir y estar activo.
+ * - Solo se aceptan vinculaciones activas.
+ * - El perfil debe ser 'administrador_externo'.
+ * - Solamente se devuelven empresas activas.
+ * - Se admiten varios administradores por empresa.
+ * - No se conceden accesos a trabajadores externos.
+ * - No se exponen empresas ajenas al usuario.
  */
 export const obtenerMisEmpresasExternas = async (
   usuarioId: number
@@ -73,8 +74,6 @@ export const obtenerMisEmpresasExternas = async (
     );
   }
 
-  // Separación estricta entre usuarios internos y externos.
-  // El rol se obtiene desde MySQL, no desde parámetros del cliente.
   if (Number(usuario.rol_id) !== ROL_USUARIO_EXTERNO) {
     throw new ErrorConsultaMisEmpresasExternas(
       403,
@@ -82,27 +81,21 @@ export const obtenerMisEmpresasExternas = async (
     );
   }
 
-  const vinculaciones =
-    await UsuarioEmpresaExterna.findAll({
-      where: {
-        usuario_id: usuarioId,
-        activo: true,
-        perfil: {
-          [Op.in]: [
-            'administrador_externo',
-            'trabajador',
-          ],
-        },
-      },
-      attributes: [
-        'empresa_id',
-        'perfil',
-      ],
-      order: [
-        ['empresa_id', 'ASC'],
-        ['perfil', 'ASC'],
-      ],
-    });
+  // Solamente consultar vinculaciones administrativas activas.
+  const vinculaciones = await UsuarioEmpresaExterna.findAll({
+    where: {
+      usuario_id: usuarioId,
+      activo: true,
+      perfil: 'administrador_externo',
+    },
+    attributes: [
+      'empresa_id',
+      'perfil',
+    ],
+    order: [
+      ['empresa_id', 'ASC'],
+    ],
+  });
 
   if (vinculaciones.length === 0) {
     return { empresas: [] };
@@ -110,11 +103,19 @@ export const obtenerMisEmpresasExternas = async (
 
   const empresaIds = [
     ...new Set(
-      vinculaciones.map(
-        vinculacion => vinculacion.empresa_id
-      )
+      vinculaciones
+        .filter(
+          vinculacion =>
+            vinculacion.perfil === 'administrador_externo'
+        )
+        .map(vinculacion => Number(vinculacion.empresa_id))
+        .filter(idValido)
     ),
   ];
+
+  if (empresaIds.length === 0) {
+    return { empresas: [] };
+  }
 
   const empresasActivas = await Empresa.findAll({
     where: {
@@ -144,19 +145,29 @@ export const obtenerMisEmpresasExternas = async (
   }
 
   const resultado: EmpresaExternaVinculada[] = [];
+  const empresasAgregadas = new Set<number>();
 
   for (const vinculacion of vinculaciones) {
-    const empresaId = vinculacion.empresa_id;
-    const nombre = empresasPorId.get(empresaId);
-
-    if (nombre === undefined) {
+    if (vinculacion.perfil !== 'administrador_externo') {
       continue;
     }
+
+    const empresaId = Number(vinculacion.empresa_id);
+    const nombre = empresasPorId.get(empresaId);
+
+    if (
+      nombre === undefined ||
+      empresasAgregadas.has(empresaId)
+    ) {
+      continue;
+    }
+
+    empresasAgregadas.add(empresaId);
 
     resultado.push({
       empresaId,
       nombre,
-      perfil: vinculacion.perfil,
+      perfil: 'administrador_externo',
     });
   }
 

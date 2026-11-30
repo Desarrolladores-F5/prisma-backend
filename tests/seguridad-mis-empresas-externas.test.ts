@@ -131,7 +131,7 @@ describe('Seguridad - Mis Empresas Externas', () => {
       .toHaveBeenCalledOnce();
   });
 
-  it('consulta únicamente vinculaciones activas del usuario', async () => {
+  it('consulta solamente vinculaciones administrativas activas', async () => {
     await obtenerMisEmpresasExternas(10);
 
     expect(UsuarioEmpresaExterna.findAll)
@@ -140,12 +140,7 @@ describe('Seguridad - Mis Empresas Externas', () => {
           where: {
             usuario_id: 10,
             activo: true,
-            perfil: {
-              [Op.in]: [
-                'administrador_externo',
-                'trabajador',
-              ],
-            },
+            perfil: 'administrador_externo',
           },
           attributes: ['empresa_id', 'perfil'],
         })
@@ -214,10 +209,15 @@ describe('Seguridad - Mis Empresas Externas', () => {
     expect(resultado.empresas[0].empresaId).toBe(3);
   });
 
-  it('no convierte trabajadores en administradores', async () => {
+  it('nunca convierte vinculaciones de trabajador en administrador', async () => {
+    // Defensa adicional: incluso si un origen de datos devuelve
+    // una vinculacion no administrativa, no debe exponerse.
     vi.mocked(UsuarioEmpresaExterna.findAll)
       .mockResolvedValue([
-        { empresa_id: 3, perfil: 'trabajador' },
+        {
+          empresa_id: 3,
+          perfil: 'trabajador',
+        },
       ] as any);
 
     vi.mocked(Empresa.findAll)
@@ -227,14 +227,15 @@ describe('Seguridad - Mis Empresas Externas', () => {
 
     const resultado = await obtenerMisEmpresasExternas(10);
 
-    expect(resultado.empresas[0].perfil).toBe('trabajador');
+    expect(resultado).toEqual({ empresas: [] });
+    expect(Empresa.findAll).not.toHaveBeenCalled();
   });
 
-  it('evita consultas duplicadas de la misma empresa', async () => {
+  it('evita devolver duplicada una misma empresa', async () => {
     vi.mocked(UsuarioEmpresaExterna.findAll)
       .mockResolvedValue([
         { empresa_id: 3, perfil: 'administrador_externo' },
-        { empresa_id: 3, perfil: 'trabajador' },
+        { empresa_id: 3, perfil: 'administrador_externo' },
       ] as any);
 
     vi.mocked(Empresa.findAll)
@@ -244,7 +245,13 @@ describe('Seguridad - Mis Empresas Externas', () => {
 
     const resultado = await obtenerMisEmpresasExternas(10);
 
-    expect(resultado.empresas).toHaveLength(2);
+    expect(resultado.empresas).toEqual([
+      {
+        empresaId: 3,
+        nombre: 'Empresa Contratista',
+        perfil: 'administrador_externo',
+      },
+    ]);
 
     expect(Empresa.findAll).toHaveBeenCalledWith(
       expect.objectContaining({
