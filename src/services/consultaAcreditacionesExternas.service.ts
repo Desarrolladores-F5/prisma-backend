@@ -46,15 +46,15 @@ const numeroEnteroValido = (
 /**
  * Consulta acreditaciones documentales de un contrato externo.
  *
- * Reglas:
- * - usuarioId proviene del JWT verificado.
- * - No se aceptan identificadores empresariales del frontend.
- * - La autorización se determina mediante datos vigentes.
- * - Solo administradores de la mandante o administradores
- *   externos de la contratista pueden consultar.
- * - La empresa del usuario autorizado debe permanecer activa.
- * - No se conceden permisos por errores de otros servicios.
- * - Se utiliza paginación y selección explícita de atributos.
+ * Seguridad:
+ * - La identidad proviene del JWT verificado.
+ * - Solo rol 1 puede acceder como mandante autorizada.
+ * - Solo rol 4 puede acceder como administrador externo.
+ * - El administrador externo necesita una vinculación
+ *   activa con perfil administrador_externo.
+ * - La empresa autorizada debe permanecer activa.
+ * - La consulta queda limitada al contrato autorizado.
+ * - No se conceden permisos cuando fallan las consultas.
  */
 export const obtenerAcreditacionesExternasContrato = async ({
   usuarioId,
@@ -128,7 +128,7 @@ export const obtenerAcreditacionesExternasContrato = async ({
   let tipoAcceso: 'mandante' | 'contratista' | null = null;
   let empresaAutorizadaId: number | null = null;
 
-  // Verificar explícitamente la autorización de la mandante.
+  // Acceso de la empresa mandante: solo administradores internos.
   if (
     usuario.rol_id === 1 &&
     idValido(usuario.faena_id)
@@ -154,8 +154,11 @@ export const obtenerAcreditacionesExternasContrato = async ({
     }
   }
 
-  // Verificar una vinculación administrativa externa vigente.
-  if (tipoAcceso === null) {
+  // Acceso de contratista: exclusivamente usuarios externos rol 4.
+  if (
+    tipoAcceso === null &&
+    usuario.rol_id === 4
+  ) {
     const vinculacion =
       await UsuarioEmpresaExterna.findOne({
         where: {
@@ -189,7 +192,7 @@ export const obtenerAcreditacionesExternasContrato = async ({
     );
   }
 
-  // Comprobar que la empresa autorizada siga activa.
+  // La empresa autorizada debe seguir activa.
   const empresa = await Empresa.findByPk(
     empresaAutorizadaId,
     {
@@ -208,8 +211,7 @@ export const obtenerAcreditacionesExternasContrato = async ({
     );
   }
 
-  // La consulta documental siempre queda restringida
-  // al contrato expresamente autorizado.
+  // Consultar únicamente las acreditaciones del contrato autorizado.
   const { count, rows } =
     await AcreditacionDocumentalExterna.findAndCountAll({
       where: {

@@ -203,7 +203,7 @@ describe('Integración HTTP y MySQL - circuito documental externo', () => {
             nombre: 'Presentador',
             apellido: 'Prueba',
             correo: `http-p-${sufijo}@example.invalid`,
-            rol_id: 3,
+            rol_id: 4,
             contraseña_hash:
               'CREDENCIAL_NO_UTILIZABLE_SOLO_TEST',
             salt: 'SALT_SOLO_TEST',
@@ -303,7 +303,7 @@ describe('Integración HTTP y MySQL - circuito documental externo', () => {
 
         const tokenContratista = generarToken(
           presentador.id,
-          3
+          4
         );
 
         const tokenMandante = generarToken(2, 1);

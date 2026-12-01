@@ -4,6 +4,7 @@ import { Router } from 'express';
 
 import {
   validarToken,
+  validarTokenExternoPermitido,
   esAdministrador,
 } from '../middlewares/validarToken';
 
@@ -37,8 +38,8 @@ const router = Router();
 /**
  * GET /api/contratos-externos
  *
- * Consulta los contratos de la empresa mandante
- * del administrador autenticado.
+ * Consulta contratos de la mandante.
+ * Exclusivo para administradores internos.
  */
 router.get(
   '/',
@@ -50,8 +51,8 @@ router.get(
 /**
  * GET /api/contratos-externos/resumen-documental
  *
- * Listado administrativo de contratistas y subcontratistas.
- * La mandante se determina desde el administrador autenticado.
+ * Resumen administrativo de contratistas.
+ * Exclusivo para la mandante.
  */
 router.get(
   '/resumen-documental',
@@ -63,8 +64,8 @@ router.get(
 /**
  * POST /api/contratos-externos
  *
- * Crea un contrato externo para la empresa mandante
- * del administrador autenticado.
+ * Crea contratos externos.
+ * Exclusivo para administradores internos.
  */
 router.post(
   '/',
@@ -76,55 +77,49 @@ router.post(
 /**
  * POST /api/contratos-externos/:contratoId/trabajadores
  *
- * Vincula un trabajador a un contrato externo.
- *
- * La autorización del administrador externo se verifica
- * directamente en MySQL mediante el servicio de negocio.
+ * Permite vincular trabajadores de una contratista.
+ * El servicio exige rol 4 y vinculación administrativa
+ * vigente con la empresa del contrato.
  */
 router.post(
   '/:contratoId/trabajadores',
-  validarToken,
+  validarTokenExternoPermitido,
   vincularTrabajadorContratoExternoHttp
 );
 
 /**
  * POST /api/contratos-externos/:contratoId/acreditaciones
  *
- * Registra la presentación documental externa.
- *
- * La autorización empresarial y documental se verifica
- * mediante los servicios de negocio.
+ * Presentación documental externa.
+ * El servicio comprueba la autorización empresarial.
  */
 router.post(
   '/:contratoId/acreditaciones',
-  validarToken,
+  validarTokenExternoPermitido,
   registrarAcreditacionExternaHttp
 );
 
 /**
  * GET /api/contratos-externos/:contratoId/acreditaciones
  *
- * Consulta las acreditaciones documentales de un contrato.
+ * Consulta documental autorizada para:
+ * - Administrador interno de la mandante, rol 1.
+ * - Administrador externo de la contratista, rol 4.
  *
- * Permite administradores autorizados de la mandante
- * o de la contratista.
- *
- * Aplica paginación y aislamiento multiempresa.
+ * El servicio comprueba la empresa y el contrato.
  */
 router.get(
   '/:contratoId/acreditaciones',
-  validarToken,
+  validarTokenExternoPermitido,
   consultarAcreditacionesExternasHttp
 );
 
 /**
  * PATCH /api/contratos-externos/acreditaciones/:acreditacionId/revision
  *
- * Permite iniciar, aprobar o rechazar
- * una revisión documental externa.
- *
- * El servicio verifica la autorización de la mandante
- * y protege las transiciones de estado.
+ * Revisión y decisión documental.
+ * Exclusiva para administradores internos
+ * autorizados de la mandante.
  */
 router.patch(
   '/acreditaciones/:acreditacionId/revision',

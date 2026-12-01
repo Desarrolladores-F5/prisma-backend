@@ -48,7 +48,7 @@ describe('Seguridad multiempresa - consulta de acreditaciones externas', () => {
 
   const usuarioContratista = {
     id: 11,
-    rol_id: 3,
+    rol_id: 4,
     activo: true,
     faena_id: null,
   };
@@ -176,6 +176,34 @@ describe('Seguridad multiempresa - consulta de acreditaciones externas', () => {
         attributes: ['id', 'activo'],
       })
     );
+  });
+
+  it('rechaza rol 3 aunque tenga vinculación administrativa antigua', async () => {
+    vi.mocked(Usuario.findByPk).mockResolvedValue({
+      ...usuarioContratista,
+      rol_id: 3,
+    } as any);
+
+    vi.mocked(UsuarioEmpresaExterna.findOne).mockResolvedValue({
+      id: 50,
+      empresa_id: 3,
+      activo: true,
+    } as any);
+
+    await expect(
+      obtenerAcreditacionesExternasContrato({
+        usuarioId: 11,
+        contratoId: 15,
+      })
+    ).rejects.toMatchObject({
+      estadoHttp: 403,
+    });
+
+    expect(UsuarioEmpresaExterna.findOne).not.toHaveBeenCalled();
+
+    expect(
+      AcreditacionDocumentalExterna.findAndCountAll
+    ).not.toHaveBeenCalled();
   });
 
   it('rechaza identificadores inválidos antes de consultar', async () => {

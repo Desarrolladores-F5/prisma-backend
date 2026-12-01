@@ -311,10 +311,10 @@ describe('Seguridad HTTP - consulta de acreditaciones externas', () => {
     expect(respuesta.body.acreditaciones).toHaveLength(1);
   });
 
-  it('admite una identidad de administrador externo', async () => {
+  it('admite una identidad de administrador externo con rol 4', async () => {
     const respuesta = await request(app)
       .get(ruta)
-      .set('Authorization', autorizacion(31, 3));
+      .set('Authorization', autorizacion(31, 4));
 
     expect(respuesta.status).toBe(200);
 

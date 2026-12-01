@@ -103,6 +103,16 @@ describe('Seguridad HTTP de contratos externos', () => {
     expect(crearContratoExterno).not.toHaveBeenCalled();
   });
 
+  it('rechaza administradores externos de rol 4 al crear contratos', async () => {
+    const respuesta = await request(app)
+      .post('/api/contratos-externos')
+      .set('Authorization', `Bearer ${token(41, 4)}`)
+      .send(datosValidos);
+
+    expect(respuesta.status).toBe(403);
+    expect(crearContratoExterno).not.toHaveBeenCalled();
+  });
+
   it('rechaza campos empresariales no permitidos', async () => {
     const respuesta = await request(app)
       .post('/api/contratos-externos')

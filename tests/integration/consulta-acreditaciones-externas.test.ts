@@ -68,7 +68,7 @@ describe('Integración MySQL - consulta de acreditaciones externas', () => {
               nombre: 'Usuario',
               apellido: 'Integracion',
               correo: `consulta-${tipo}-${sufijo}@example.invalid`,
-              rol_id: 3,
+              rol_id: tipo === 'contratista' ? 4 : 3,
               contraseña_hash:
                 'CREDENCIAL_NO_UTILIZABLE_SOLO_TEST',
               salt: 'SALT_SOLO_TEST',
