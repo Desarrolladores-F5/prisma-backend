@@ -16,19 +16,16 @@ import {
   registrarAdministradorExternoHttp,
 } from '../controllers/registroAdministradorExterno.controller';
 
+import {
+  consultarAdministradoresExternosHttp,
+} from '../controllers/consultaAdministradoresExternos.controller';
+
 const router = Router();
 
 /**
  * GET /api/empresas-externas/mis-empresas
  *
- * Permite consultar exclusivamente las empresas
- * administradas por el usuario externo autenticado.
- *
- * El servicio comprueba:
- * - Rol global 4 vigente.
- * - Perfil administrador_externo.
- * - Vinculaciones activas.
- * - Empresas activas.
+ * Empresas autorizadas del administrador externo.
  */
 router.get(
   '/mis-empresas',
@@ -39,21 +36,31 @@ router.get(
 /**
  * POST /api/empresas-externas/administradores
  *
- * Registra administradores de contratistas o subcontratistas.
- *
- * Seguridad:
- * - JWT obligatorio.
- * - Solamente administrador interno de rol 1.
- * - Autorización vigente comprobada en MySQL.
- * - Relación contractual obligatoria con la mandante.
- * - Rol externo 4 y perfil administrador_externo fijos.
- * - Creación transaccional de usuario y vinculación.
+ * Registrar un administrador externo con rol 4.
  */
 router.post(
   '/administradores',
   validarToken,
   esAdministrador,
   registrarAdministradorExternoHttp
+);
+
+/**
+ * GET /api/empresas-externas/administradores/:empresaId
+ *
+ * Listar los administradores externos de una contratista.
+ *
+ * Seguridad:
+ * - JWT obligatorio.
+ * - Administrador interno, rol 1.
+ * - Autorización contractual comprobada en MySQL.
+ * - Usuarios externos exclusivamente con rol 4.
+ */
+router.get(
+  '/administradores/:empresaId',
+  validarToken,
+  esAdministrador,
+  consultarAdministradoresExternosHttp
 );
 
 export default router;
