@@ -1,3 +1,4 @@
+
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, unlink } from 'node:fs/promises';
@@ -216,7 +217,6 @@ router.post(
   }
 );
 
-
 router.get(
   '/mis-requisitos',
   validarTokenExternoPermitido,
@@ -258,7 +258,8 @@ router.get(
           '  ORDER BY ultima.fecha_presentacion DESC, ultima.id DESC',
           '  LIMIT 1',
           ')',
-          'WHERE u.id = :usuarioId AND u.activo = 1',
+          // Seguridad: exigir rol global 4 además de la vinculación.
+          'WHERE u.id = :usuarioId AND u.activo = 1 AND u.rol_id = 4',
           "  AND v.activo = 1 AND v.perfil = 'administrador_externo'",
           "  AND r.activo = 1 AND r.destinatario = 'empresa'",
           'ORDER BY r.id DESC',
@@ -341,7 +342,9 @@ router.get(
       }
 
       console.error('Error al contar entregas externas por resolver:', error);
-      res.status(500).json({ mensaje: 'No fue posible consultar el total de entregas por resolver.' });
+      res.status(500).json({
+        mensaje: 'No fue posible consultar el total de entregas por resolver.',
+      });
     }
   }
 );
