@@ -1,11 +1,22 @@
 // src/controllers/notificacion.controller.ts
 
 import { Request, Response } from 'express';
-import { Op } from 'sequelize';
-import { Notificacion, Usuario, Faena } from '../models';
+import { Op, QueryTypes } from 'sequelize';
+
+import {
+  Notificacion,
+  Usuario,
+  Faena,
+  sequelize,
+} from '../models';
+
 import {
   obtenerEmpresaAdministrador,
 } from '../services/asignacionDocumental.service';
+
+import {
+  obtenerIdsNotificacionesExternasAutorizadas,
+} from '../services/autorizacionNotificacionesExternas.service';
 
 const idValido = (valor: unknown): valor is number =>
   typeof valor === 'number' &&
@@ -27,12 +38,104 @@ class ErrorAccesoNotificaciones extends Error {
 }
 
 /**
+ * Verifica el acceso a notificaciones personales.
+ *
+ * Todos los usuarios:
+ * - Deben existir en MySQL.
+ * - Deben mantener su cuenta global activa.
+ *
+ * Administradores externos (rol 4):
+ * - Deben tener al menos una vinculación activa.
+ * - La empresa vinculada debe estar activa.
+ * - Deben mantener perfil administrador_externo.
+ *
+ * El rol se obtiene desde MySQL, no desde el JWT.
+ *
+ * Devuelve el rol vigente para determinar si
+ * corresponde aplicar aislamiento multiempresa.
+ */
+const validarAccesoNotificacionesPersonales = async (
+  usuarioId: number
+): Promise<number> => {
+  if (!idValido(usuarioId)) {
+    throw new ErrorAccesoNotificaciones(
+      401,
+      'Usuario no autenticado.'
+    );
+  }
+
+  const usuario = await Usuario.findByPk(usuarioId, {
+    attributes: ['id', 'rol_id', 'activo'],
+  });
+
+  if (!usuario || usuario.activo !== true) {
+    throw new ErrorAccesoNotificaciones(
+      403,
+      'Usuario sin autorización.'
+    );
+  }
+
+  const rolId = Number(usuario.rol_id);
+
+  if (!idValido(rolId)) {
+    throw new ErrorAccesoNotificaciones(
+      403,
+      'Usuario sin rol válido.'
+    );
+  }
+
+  // Los usuarios internos conservan su
+  // comportamiento original.
+  if (rolId !== 4) {
+    return rolId;
+  }
+
+  // Los administradores externos deben
+  // mantener una empresa activa autorizada.
+  const vinculaciones = await sequelize.query<{
+    empresaId: number;
+  }>(
+    [
+      'SELECT e.id AS empresaId',
+      'FROM usuarios_empresas_externas v',
+      'JOIN empresas e',
+      '  ON e.id = v.empresa_id',
+      ' AND e.activo = 1',
+      'WHERE v.usuario_id = :usuarioId',
+      "  AND v.perfil = 'administrador_externo'",
+      '  AND v.activo = 1',
+      'LIMIT 1',
+    ].join('\n'),
+    {
+      replacements: { usuarioId },
+      type: QueryTypes.SELECT,
+    }
+  );
+
+  if (
+    vinculaciones.length === 0 ||
+    !idValido(Number(vinculaciones[0].empresaId))
+  ) {
+    throw new ErrorAccesoNotificaciones(
+      403,
+      'Administrador externo sin vinculación empresarial activa.'
+    );
+  }
+
+  return rolId;
+};
+
+/**
  * Obtiene las faenas autorizadas desde MySQL.
  *
- * Administrador: todas las faenas activas de su empresa.
- * Supervisor: su faena asignada, si continúa activa.
+ * Administrador:
+ * Todas las faenas activas de su empresa.
  *
- * No se confía en empresa_id ni faena_id enviados por el cliente.
+ * Supervisor:
+ * Su faena asignada, si continúa activa.
+ *
+ * No se confía en empresa_id ni faena_id
+ * enviados por el cliente.
  */
 const obtenerFaenasAutorizadas = async (
   usuarioId: number
@@ -45,7 +148,12 @@ const obtenerFaenasAutorizadas = async (
   }
 
   const usuario = await Usuario.findByPk(usuarioId, {
-    attributes: ['id', 'rol_id', 'activo', 'faena_id'],
+    attributes: [
+      'id',
+      'rol_id',
+      'activo',
+      'faena_id',
+    ],
   });
 
   if (!usuario || usuario.activo !== true) {
@@ -56,7 +164,8 @@ const obtenerFaenasAutorizadas = async (
   }
 
   if (usuario.rol_id === 1) {
-    const empresaId = await obtenerEmpresaAdministrador(usuarioId);
+    const empresaId =
+      await obtenerEmpresaAdministrador(usuarioId);
 
     const faenas = await Faena.findAll({
       where: {
@@ -66,7 +175,9 @@ const obtenerFaenasAutorizadas = async (
       attributes: ['id'],
     });
 
-    return faenas.map(faena => Number(faena.get('id')));
+    return faenas.map(faena =>
+      Number(faena.get('id'))
+    );
   }
 
   if (usuario.rol_id === 2) {
@@ -94,10 +205,8 @@ const obtenerFaenasAutorizadas = async (
 };
 
 /**
- * El ámbito contempla:
- * - Notificaciones vinculadas directamente a una faena autorizada.
- * - Notificaciones sin faena cuyo destinatario pertenece
- *   actualmente a una faena autorizada.
+ * Filtro de notificaciones administrativas
+ * por faenas autorizadas.
  */
 const obtenerFiltroAutorizado = async (
   faenaIds: number[]
@@ -128,17 +237,22 @@ const manejarError = (
   });
 };
 
-// Administrador y supervisor: obtener notificaciones de su ámbito.
+/**
+ * Administrador y supervisor:
+ * obtener notificaciones de su ámbito.
+ */
 export const obtenerNotificaciones = async (
   req: Request,
   res: Response
 ): Promise<void> => {
   try {
-    const faenaIds = await obtenerFaenasAutorizadas(
-      obtenerIdAutenticado(req)
-    );
+    const faenaIds =
+      await obtenerFaenasAutorizadas(
+        obtenerIdAutenticado(req)
+      );
 
-    const filtro = await obtenerFiltroAutorizado(faenaIds);
+    const filtro =
+      await obtenerFiltroAutorizado(faenaIds);
 
     const registros = await Notificacion.findAll({
       where: {
@@ -151,7 +265,10 @@ export const obtenerNotificaciones = async (
         {
           model: Usuario,
           as: 'usuario',
-          attributes: ['nombre', 'apellido'],
+          attributes: [
+            'nombre',
+            'apellido',
+          ],
         },
         {
           model: Faena,
@@ -172,19 +289,29 @@ export const obtenerNotificaciones = async (
   }
 };
 
-// Solo administrador: crear notificación dentro de su empresa.
+/**
+ * Solo administrador:
+ * crear notificación dentro de su empresa.
+ */
 export const crearNotificacion = async (
   req: Request,
   res: Response
 ): Promise<void> => {
   try {
-    const administradorId = obtenerIdAutenticado(req);
-    const faenaIds = await obtenerFaenasAutorizadas(
-      administradorId
-    );
+    const administradorId =
+      obtenerIdAutenticado(req);
 
-    const usuarioId = Number(req.body?.usuario_id);
-    const faenaId = Number(req.body?.faena_id);
+    const faenaIds =
+      await obtenerFaenasAutorizadas(
+        administradorId
+      );
+
+    const usuarioId =
+      Number(req.body?.usuario_id);
+
+    const faenaId =
+      Number(req.body?.faena_id);
+
     const mensaje = req.body?.mensaje;
     const tipo = req.body?.tipo;
 
@@ -197,7 +324,8 @@ export const crearNotificacion = async (
       !tipo.trim()
     ) {
       res.status(400).json({
-        mensaje: 'Datos de notificación inválidos.',
+        mensaje:
+          'Datos de notificación inválidos.',
       });
       return;
     }
@@ -215,7 +343,9 @@ export const crearNotificacion = async (
     const destinatario = await Usuario.findOne({
       where: {
         id: usuarioId,
-        faena_id: { [Op.in]: faenaIds },
+        faena_id: {
+          [Op.in]: faenaIds,
+        },
         activo: true,
       },
       attributes: ['id'],
@@ -223,7 +353,8 @@ export const crearNotificacion = async (
 
     if (!destinatario) {
       res.status(403).json({
-        mensaje: 'Destinatario fuera de la empresa autorizada.',
+        mensaje:
+          'Destinatario fuera de la empresa autorizada.',
       });
       return;
     }
@@ -248,7 +379,10 @@ export const crearNotificacion = async (
   }
 };
 
-// Solo administrador: actualizar campos permitidos.
+/**
+ * Solo administrador:
+ * actualizar campos permitidos.
+ */
 export const actualizarNotificacion = async (
   req: Request,
   res: Response
@@ -263,18 +397,21 @@ export const actualizarNotificacion = async (
       return;
     }
 
-    const faenaIds = await obtenerFaenasAutorizadas(
-      obtenerIdAutenticado(req)
-    );
+    const faenaIds =
+      await obtenerFaenasAutorizadas(
+        obtenerIdAutenticado(req)
+      );
 
-    const filtro = await obtenerFiltroAutorizado(faenaIds);
+    const filtro =
+      await obtenerFiltroAutorizado(faenaIds);
 
-    const notificacion = await Notificacion.findOne({
-      where: {
-        id,
-        [Op.and]: [filtro],
-      },
-    });
+    const notificacion =
+      await Notificacion.findOne({
+        where: {
+          id,
+          [Op.and]: [filtro],
+        },
+      });
 
     if (!notificacion) {
       res.status(404).json({
@@ -283,14 +420,16 @@ export const actualizarNotificacion = async (
       return;
     }
 
-    // Las notificaciones generadas por servicios internos
-    // no pueden modificarse mediante las rutas administrativas.
+    // Las notificaciones automáticas
+    // no pueden modificarse desde rutas
+    // administrativas.
     if (
       notificacion.origen !== 'manual' ||
       notificacion.clave_evento != null
     ) {
       res.status(403).json({
-        mensaje: 'Esta notificación es gestionada por el sistema.',
+        mensaje:
+          'Esta notificación es gestionada por el sistema.',
       });
       return;
     }
@@ -312,13 +451,17 @@ export const actualizarNotificacion = async (
         return;
       }
 
-      cambios.mensaje = req.body.mensaje.trim();
+      cambios.mensaje =
+        req.body.mensaje.trim();
     }
 
     if (req.body?.leido !== undefined) {
-      if (typeof req.body.leido !== 'boolean') {
+      if (
+        typeof req.body.leido !== 'boolean'
+      ) {
         res.status(400).json({
-          mensaje: 'Valor de lectura inválido.',
+          mensaje:
+            'Valor de lectura inválido.',
         });
         return;
       }
@@ -327,9 +470,12 @@ export const actualizarNotificacion = async (
     }
 
     if (req.body?.activo !== undefined) {
-      if (typeof req.body.activo !== 'boolean') {
+      if (
+        typeof req.body.activo !== 'boolean'
+      ) {
         res.status(400).json({
-          mensaje: 'Valor de actividad inválido.',
+          mensaje:
+            'Valor de actividad inválido.',
         });
         return;
       }
@@ -337,9 +483,12 @@ export const actualizarNotificacion = async (
       cambios.activo = req.body.activo;
     }
 
-    if (Object.keys(cambios).length === 0) {
+    if (
+      Object.keys(cambios).length === 0
+    ) {
       res.status(400).json({
-        mensaje: 'No se proporcionaron cambios permitidos.',
+        mensaje:
+          'No se proporcionaron cambios permitidos.',
       });
       return;
     }
@@ -356,7 +505,10 @@ export const actualizarNotificacion = async (
   }
 };
 
-// Solo administrador: eliminación lógica dentro de su empresa.
+/**
+ * Solo administrador:
+ * eliminación lógica dentro de su empresa.
+ */
 export const eliminarNotificacion = async (
   req: Request,
   res: Response
@@ -371,42 +523,51 @@ export const eliminarNotificacion = async (
       return;
     }
 
-    const faenaIds = await obtenerFaenasAutorizadas(
-      obtenerIdAutenticado(req)
-    );
+    const faenaIds =
+      await obtenerFaenasAutorizadas(
+        obtenerIdAutenticado(req)
+      );
 
-    const filtro = await obtenerFiltroAutorizado(faenaIds);
+    const filtro =
+      await obtenerFiltroAutorizado(faenaIds);
 
-    const notificacion = await Notificacion.findOne({
-      where: {
-        id,
-        [Op.and]: [filtro],
-      },
-    });
+    const notificacion =
+      await Notificacion.findOne({
+        where: {
+          id,
+          [Op.and]: [filtro],
+        },
+      });
 
     if (!notificacion) {
       res.status(404).json({
-        mensaje: 'Notificación no encontrada.',
+        mensaje:
+          'Notificación no encontrada.',
       });
       return;
     }
 
-    // Las notificaciones generadas por servicios internos
-    // no pueden modificarse mediante las rutas administrativas.
+    // Las notificaciones automáticas
+    // no pueden modificarse desde rutas
+    // administrativas.
     if (
       notificacion.origen !== 'manual' ||
       notificacion.clave_evento != null
     ) {
       res.status(403).json({
-        mensaje: 'Esta notificación es gestionada por el sistema.',
+        mensaje:
+          'Esta notificación es gestionada por el sistema.',
       });
       return;
     }
 
-    await notificacion.update({ activo: false });
+    await notificacion.update({
+      activo: false,
+    });
 
     res.json({
-      mensaje: 'Notificación desactivada correctamente.',
+      mensaje:
+        'Notificación desactivada correctamente.',
     });
   } catch (error) {
     manejarError(
@@ -417,39 +578,68 @@ export const eliminarNotificacion = async (
   }
 };
 
-// Usuario autenticado: consultar únicamente sus notificaciones.
+/**
+ * Usuario autenticado:
+ * consultar sus notificaciones personales.
+ *
+ * Para rol 4:
+ * - Se verifica la vinculación activa.
+ * - Se filtran las notificaciones documentales
+ *   según la empresa contratista autorizada.
+ *
+ * Los usuarios internos mantienen
+ * el comportamiento original.
+ */
 export const obtenerMisNotificaciones = async (
   req: Request,
   res: Response
 ): Promise<void> => {
   try {
-    const usuarioId = obtenerIdAutenticado(req);
+    const usuarioId =
+      obtenerIdAutenticado(req);
 
-    if (!idValido(usuarioId)) {
-      res.status(401).json({
-        mensaje: 'Usuario no autenticado.',
-      });
-      return;
+    const rolId =
+      await validarAccesoNotificacionesPersonales(
+        usuarioId
+      );
+
+    const filtro: {
+      usuario_id: number;
+      activo: boolean;
+      id?: {
+        [Op.in]: number[];
+      };
+    } = {
+      usuario_id: usuarioId,
+      activo: true,
+    };
+
+    if (rolId === 4) {
+      // El servicio consulta el contrato,
+      // requisito o acreditación asociado
+      // a cada notificación documental.
+      const idsAutorizados =
+        await obtenerIdsNotificacionesExternasAutorizadas(
+          usuarioId
+        );
+
+      // Si no hay notificaciones autorizadas,
+      // Op.in con [] no devuelve registros.
+      filtro.id = {
+        [Op.in]: idsAutorizados,
+      };
     }
 
-    const usuario = await Usuario.findByPk(usuarioId, {
-      attributes: ['id', 'activo'],
-    });
-
-    if (!usuario || usuario.activo !== true) {
-      res.status(403).json({
-        mensaje: 'Usuario sin autorización.',
+    const notificaciones =
+      await Notificacion.findAll({
+        where: filtro,
+        order: [['fecha', 'DESC']],
       });
-      return;
-    }
 
-    const notificaciones = await Notificacion.findAll({
-      where: {
-        usuario_id: usuarioId,
-        activo: true,
-      },
-      order: [['fecha', 'DESC']],
-    });
+    res.setHeader(
+      'Cache-Control',
+      'no-store'
+    );
 
     res.json(notificaciones);
   } catch (error) {
@@ -461,60 +651,101 @@ export const obtenerMisNotificaciones = async (
   }
 };
 
-// Usuario autenticado: marcar únicamente sus notificaciones.
+/**
+ * Usuario autenticado:
+ * marcar únicamente sus notificaciones.
+ *
+ * Para rol 4:
+ * - Verifica su vinculación activa.
+ * - Verifica que el evento pertenezca
+ *   a una empresa contratista autorizada.
+ * - Impide marcar eventos ajenos
+ *   aunque se conozca su identificador.
+ */
 export const marcarComoLeida = async (
   req: Request,
   res: Response
 ): Promise<void> => {
   try {
-    const usuarioId = obtenerIdAutenticado(req);
-    const notificacionId = Number(req.params.id);
+    const usuarioId =
+      obtenerIdAutenticado(req);
+
+    const notificacionId =
+      Number(req.params.id);
 
     if (!idValido(usuarioId)) {
       res.status(401).json({
-        mensaje: 'Usuario no autenticado.',
+        mensaje:
+          'Usuario no autenticado.',
       });
       return;
     }
 
     if (!idValido(notificacionId)) {
       res.status(400).json({
-        mensaje: 'Identificador de notificación inválido.',
+        mensaje:
+          'Identificador de notificación inválido.',
       });
       return;
     }
 
-    const usuario = await Usuario.findByPk(usuarioId, {
-      attributes: ['id', 'activo'],
-    });
+    const rolId =
+      await validarAccesoNotificacionesPersonales(
+        usuarioId
+      );
 
-    if (!usuario || usuario.activo !== true) {
-      res.status(403).json({
-        mensaje: 'Usuario sin autorización.',
-      });
-      return;
+    if (rolId === 4) {
+      const idsAutorizados =
+        await obtenerIdsNotificacionesExternasAutorizadas(
+          usuarioId
+        );
+
+      // No revelar si el identificador
+      // corresponde a una empresa ajena.
+      if (
+        !idsAutorizados.includes(
+          notificacionId
+        )
+      ) {
+        res.status(404).json({
+          mensaje:
+            'Notificación no encontrada.',
+        });
+        return;
+      }
     }
 
-    const notificacion = await Notificacion.findOne({
-      where: {
-        id: notificacionId,
-        usuario_id: usuarioId,
-        activo: true,
-      },
-    });
+    // La consulta vuelve a exigir
+    // el propietario autenticado.
+    const notificacion =
+      await Notificacion.findOne({
+        where: {
+          id: notificacionId,
+          usuario_id: usuarioId,
+          activo: true,
+        },
+      });
 
     if (!notificacion) {
       res.status(404).json({
-        mensaje: 'Notificación no encontrada.',
+        mensaje:
+          'Notificación no encontrada.',
       });
       return;
     }
 
     notificacion.leido = true;
+
     await notificacion.save();
 
+    res.setHeader(
+      'Cache-Control',
+      'no-store'
+    );
+
     res.json({
-      mensaje: 'Notificación marcada como leída.',
+      mensaje:
+        'Notificación marcada como leída.',
       notificacion,
     });
   } catch (error) {
