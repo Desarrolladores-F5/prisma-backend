@@ -1,30 +1,274 @@
-import { avisarRespuestaFormulario } from '../services/notificacionesAutomaticas.service';
 // src/controllers/respuesta_formulario.controller.ts
+
+
 import { Request, Response } from 'express';
-import jwt from 'jsonwebtoken';
-import { RespuestaFormulario, Usuario, Formulario } from '../models';
 import PDFDocument from 'pdfkit';
 import fs from 'fs';
 import path from 'path';
 
-// ✅ Crear una nueva respuesta de formulario
+import {
+  RespuestaFormulario,
+  Usuario,
+  Formulario,
+  Faena,
+} from '../models';
+
+import {
+  avisarRespuestaFormulario,
+} from '../services/notificacionesAutomaticas.service';
+
+import {
+  obtenerEmpresaAdministradorUsuarios,
+  ErrorAutorizacionUsuarioInterno,
+} from '../services/autorizacionUsuariosInternos.service';
+
+// ============================================================
+// TIPOS Y FUNCIONES AUXILIARES DE SEGURIDAD
+// ============================================================
+
+type RolInterno = 1 | 2 | 3;
+
+interface UsuarioAutorizado {
+  id: number;
+  rolId: RolInterno;
+  empresaId: number | null;
+}
+
+class ErrorAccesoFormulario extends Error {
+  constructor(
+    public readonly estadoHttp: number,
+    mensaje: string
+  ) {
+    super(mensaje);
+    this.name = 'ErrorAccesoFormulario';
+  }
+}
+
+const esIdValido = (valor: unknown): valor is number => {
+  return (
+    typeof valor === 'number' &&
+    Number.isSafeInteger(valor) &&
+    valor > 0
+  );
+};
+
+const convertirId = (valor: unknown): number | null => {
+  if (
+    typeof valor !== 'string' &&
+    typeof valor !== 'number'
+  ) {
+    return null;
+  }
+
+  if (
+    typeof valor === 'string' &&
+    !/^[1-9]\d*$/.test(valor)
+  ) {
+    return null;
+  }
+
+  const numero = Number(valor);
+
+  return esIdValido(numero) ? numero : null;
+};
+
+/**
+ * Verifica identidad, vigencia y rol directamente en MySQL.
+ * Nunca utiliza el rol declarado en el JWT como autorización
+ * definitiva.
+ *
+ * Administrador: acceso a su empresa.
+ * Supervisor y trabajador: acceso únicamente a respuestas propias.
+ * Administrador externo: sin acceso.
+ */
+const autorizarLecturaFormulario = async (
+  req: Request
+): Promise<UsuarioAutorizado> => {
+  const usuarioId = convertirId(req.usuario?.id);
+
+  if (!usuarioId) {
+    throw new ErrorAccesoFormulario(
+      401,
+      'Usuario no autenticado.'
+    );
+  }
+
+  const usuario = await Usuario.findByPk(usuarioId, {
+    attributes: [
+      'id',
+      'rol_id',
+      'activo',
+      'faena_id',
+    ],
+  });
+
+  if (!usuario || usuario.activo !== true) {
+    throw new ErrorAccesoFormulario(
+      403,
+      'Usuario sin autorización vigente.'
+    );
+  }
+
+  const rolId = Number(usuario.rol_id);
+
+  if (![1, 2, 3].includes(rolId)) {
+    throw new ErrorAccesoFormulario(
+      403,
+      'Rol sin autorización para consultar formularios.'
+    );
+  }
+
+  if (rolId === 1) {
+    const empresaId =
+      await obtenerEmpresaAdministradorUsuarios(usuarioId);
+
+    return {
+      id: usuarioId,
+      rolId: 1,
+      empresaId,
+    };
+  }
+
+  return {
+    id: usuarioId,
+    rolId: rolId as 2 | 3,
+    empresaId: null,
+  };
+};
+
+/**
+ * Asociación utilizada para restringir formularios
+ * a la empresa real del administrador.
+ *
+ * RespuestaFormulario -> Formulario -> Faena -> empresa_id
+ */
+const incluirFormularioEmpresa = (empresaId: number) => ({
+  model: Formulario,
+  as: 'formulario',
+  required: true,
+  include: [
+    {
+      model: Faena,
+      as: 'faena',
+      required: true,
+      where: {
+        empresa_id: empresaId,
+      },
+    },
+  ],
+});
+
+const incluirUsuarioRespuesta = () => ({
+  model: Usuario,
+  as: 'usuario',
+  attributes: [
+    'id',
+    'nombre',
+    'apellido',
+    'firma_imagen_url',
+  ],
+});
+
+/**
+ * Envía errores de autorización sin exponer información
+ * interna de Sequelize ni detalles de MySQL.
+ */
+const responderError = (
+  error: unknown,
+  res: Response,
+  mensajeInterno: string
+): void => {
+  if (
+    error instanceof ErrorAccesoFormulario ||
+    error instanceof ErrorAutorizacionUsuarioInterno
+  ) {
+    res.status(error.estadoHttp).json({
+      mensaje: error.message,
+    });
+    return;
+  }
+
+  console.error(mensajeInterno, error);
+
+  if (!res.headersSent) {
+    res.status(500).json({
+      mensaje: 'Error interno del servidor.',
+    });
+  }
+};
+
+/**
+ * Busca una respuesta individual y comprueba autorización.
+ *
+ * Un administrador solo puede obtener respuestas asociadas
+ * a formularios de faenas de su empresa.
+ *
+ * Supervisor y trabajador solo pueden obtener respuestas
+ * registradas a su nombre.
+ */
+const buscarRespuestaAutorizada = async (
+  id: number,
+  usuario: UsuarioAutorizado
+): Promise<any> => {
+  const incluirFormulario =
+    usuario.rolId === 1
+      ? incluirFormularioEmpresa(usuario.empresaId!)
+      : {
+          model: Formulario,
+          as: 'formulario',
+          required: true,
+        };
+
+  const respuesta = await RespuestaFormulario.findByPk(id, {
+    include: [
+      incluirUsuarioRespuesta(),
+      incluirFormulario,
+    ],
+  });
+
+  if (!respuesta || respuesta.activo !== true) {
+    throw new ErrorAccesoFormulario(
+      404,
+      'Respuesta no encontrada.'
+    );
+  }
+
+  if (
+    usuario.rolId !== 1 &&
+    Number(respuesta.usuario_id) !== usuario.id
+  ) {
+    throw new ErrorAccesoFormulario(
+      403,
+      'No tienes autorización para consultar esta respuesta.'
+    );
+  }
+
+  return respuesta;
+};
+
+// ============================================================
+// 1. CREAR RESPUESTA DE FORMULARIO
+// ============================================================
+
 export const crearRespuestaFormulario = async (
   req: Request,
   res: Response
 ): Promise<void> => {
   try {
     const { formulario_id, respuestas_json } = req.body;
-    const usuarioId = Number(req.usuario?.id);
-    const formularioId = Number(formulario_id);
 
-    if (!Number.isSafeInteger(usuarioId) || usuarioId <= 0) {
-      res.status(401).json({ mensaje: 'Usuario no autenticado.' });
+    const usuarioId = convertirId(req.usuario?.id);
+    const formularioId = convertirId(formulario_id);
+
+    if (!usuarioId) {
+      res.status(401).json({
+        mensaje: 'Usuario no autenticado.',
+      });
       return;
     }
 
     if (
-      !Number.isSafeInteger(formularioId) ||
-      formularioId <= 0 ||
+      !formularioId ||
       respuestas_json == null ||
       typeof respuestas_json !== 'object' ||
       Array.isArray(respuestas_json)
@@ -40,14 +284,19 @@ export const crearRespuestaFormulario = async (
       Formulario.findByPk(formularioId),
     ]);
 
-    if (!usuario || !usuario.activo || Number(usuario.rol_id) !== 3) {
+    if (
+      !usuario ||
+      usuario.activo !== true ||
+      Number(usuario.rol_id) !== 3
+    ) {
       res.status(403).json({
-        mensaje: 'Usuario sin autorización para responder formularios.',
+        mensaje:
+          'Usuario sin autorización para responder formularios.',
       });
       return;
     }
 
-    if (!formulario || !formulario.activo) {
+    if (!formulario || formulario.activo !== true) {
       res.status(404).json({
         mensaje: 'Formulario no encontrado o inactivo.',
       });
@@ -88,254 +337,391 @@ export const crearRespuestaFormulario = async (
       id: nueva.id,
     });
   } catch (error) {
-    console.error('❌ Error al guardar la respuesta:', error);
+    console.error(
+      'Error al guardar la respuesta:',
+      error
+    );
+
     res.status(500).json({
-      mensaje: '❌ Error al guardar la respuesta del formulario.',
+      mensaje:
+        'Error al guardar la respuesta del formulario.',
     });
   }
 };
 
-// ✅ Obtener todas las respuestas activas
-export const obtenerRespuestasFormulario = async (_req: Request, res: Response): Promise<void> => {
+// ============================================================
+// 2. OBTENER TODAS LAS RESPUESTAS AUTORIZADAS
+// ============================================================
+
+export const obtenerRespuestasFormulario = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
   try {
-    const respuestas = await RespuestaFormulario.findAll({ where: { activo: true } });
+    const usuario = await autorizarLecturaFormulario(req);
+
+    const respuestas =
+      usuario.rolId === 1
+        ? await RespuestaFormulario.findAll({
+            where: {
+              activo: true,
+            },
+            include: [
+              incluirUsuarioRespuesta(),
+              incluirFormularioEmpresa(usuario.empresaId!),
+            ],
+            order: [['fecha_respuesta', 'DESC']],
+          })
+        : await RespuestaFormulario.findAll({
+            where: {
+              usuario_id: usuario.id,
+              activo: true,
+            },
+            include: [
+              incluirUsuarioRespuesta(),
+            ],
+            order: [['fecha_respuesta', 'DESC']],
+          });
+
     res.json(respuestas);
   } catch (error) {
-    res.status(500).json({ mensaje: '❌ Error al obtener respuestas', error });
+    responderError(
+      error,
+      res,
+      'Error al obtener respuestas de formularios:'
+    );
   }
 };
 
-// ✅ Obtener respuestas por formulario_id
-export const obtenerRespuestasPorFormulario = async (req: Request, res: Response): Promise<void> => {
+// ============================================================
+// 3. OBTENER RESPUESTAS POR FORMULARIO
+// ============================================================
+
+export const obtenerRespuestasPorFormulario = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
   try {
-    const { formulario_id } = req.query;
+    const usuario = await autorizarLecturaFormulario(req);
 
-    if (!formulario_id) {
-      res.status(400).json({ mensaje: '⚠️ Debes proporcionar un formulario_id como query param' });
-      return;
-    }
+    const formularioId = convertirId(
+      req.query.formulario_id
+    );
 
-    const respuestas = await RespuestaFormulario.findAll({
-      where: {
-        formulario_id: Number(formulario_id),
-        activo: true,
-      },
-      include: [
-        {
-          model: Usuario,
-          as: 'usuario',
-          attributes: ['id', 'nombre', 'apellido', 'firma_imagen_url'],
-        },
-      ],
-      order: [['fecha_respuesta', 'DESC']],
-    });
-
-    res.json(respuestas);
-  } catch (error) {
-    console.error('❌ Error al obtener respuestas por formulario:', error);
-    res.status(500).json({ mensaje: '❌ Error al obtener respuestas', error });
-  }
-};
-
-// ✅ Obtener una respuesta por ID
-export const obtenerRespuestaPorId = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { id } = req.params;
-
-    const respuesta = await RespuestaFormulario.findByPk(id, {
-      include: [
-        {
-          model: Usuario,
-          as: 'usuario',
-          attributes: ['id', 'nombre', 'apellido', 'firma_imagen_url'],
-        },
-      ],
-    });
-
-    if (!respuesta) {
-      res.status(404).json({ mensaje: '❌ Respuesta no encontrada' });
-      return;
-    }
-
-    const usuarioAutenticado = (req as any).usuario;
-
-    if (!usuarioAutenticado?.id) {
-      res.status(401).json({ mensaje: 'Usuario no autenticado.' });
-      return;
-    }
-
-    const esAdministrador = Number(usuarioAutenticado.rol_id) === 1;
-
-    if (
-      !esAdministrador &&
-      (
-        respuesta.usuario_id == null ||
-        String(respuesta.usuario_id) !== String(usuarioAutenticado.id)
-      )
-    ) {
-      res.status(403).json({
-        mensaje: 'No tienes autorización para consultar esta respuesta.',
+    if (!formularioId) {
+      res.status(400).json({
+        mensaje: 'Debes proporcionar un formulario_id válido.',
       });
       return;
     }
+
+    const respuestas =
+      usuario.rolId === 1
+        ? await RespuestaFormulario.findAll({
+            where: {
+              formulario_id: formularioId,
+              activo: true,
+            },
+            include: [
+              incluirUsuarioRespuesta(),
+              incluirFormularioEmpresa(usuario.empresaId!),
+            ],
+            order: [['fecha_respuesta', 'DESC']],
+          })
+        : await RespuestaFormulario.findAll({
+            where: {
+              formulario_id: formularioId,
+              usuario_id: usuario.id,
+              activo: true,
+            },
+            include: [
+              incluirUsuarioRespuesta(),
+            ],
+            order: [['fecha_respuesta', 'DESC']],
+          });
+
+    res.json(respuestas);
+  } catch (error) {
+    responderError(
+      error,
+      res,
+      'Error al consultar respuestas por formulario:'
+    );
+  }
+};
+
+// ============================================================
+// 4. OBTENER RESPUESTA POR ID
+// ============================================================
+
+export const obtenerRespuestaPorId = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const usuario = await autorizarLecturaFormulario(req);
+
+    const respuestaId = convertirId(req.params.id);
+
+    if (!respuestaId) {
+      res.status(400).json({
+        mensaje: 'ID de respuesta inválido.',
+      });
+      return;
+    }
+
+    const respuesta = await buscarRespuestaAutorizada(
+      respuestaId,
+      usuario
+    );
 
     res.json(respuesta);
   } catch (error) {
-    console.error('❌ Error al obtener la respuesta por ID:', error);
-    res.status(500).json({ mensaje: '❌ Error interno del servidor' });
+    responderError(
+      error,
+      res,
+      'Error al consultar una respuesta:'
+    );
   }
 };
 
-// ✅ Obtener respuestas del usuario autenticado
-export const obtenerMisRespuestasFormulario = async (req: Request, res: Response): Promise<void> => {
+// ============================================================
+// 5. OBTENER MIS RESPUESTAS
+// ============================================================
+
+export const obtenerMisRespuestasFormulario = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
   try {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) {
-      res.status(401).json({ mensaje: '❌ Token no proporcionado' });
-      return;
-    }
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secreto_prisma') as any;
-    const usuario_id = decoded?.id;
-
-    if (!usuario_id) {
-      res.status(401).json({ mensaje: '❌ Usuario no autenticado' });
-      return;
-    }
+    // La ruta ya utiliza validarToken.
+    // No verificamos nuevamente el JWT ni usamos claves alternativas.
+    const usuario = await autorizarLecturaFormulario(req);
 
     const respuestas = await RespuestaFormulario.findAll({
-      where: { usuario_id, activo: true },
+      where: {
+        usuario_id: usuario.id,
+        activo: true,
+      },
       include: [
-        {
-          model: Usuario,
-          as: 'usuario',
-          attributes: ['id', 'nombre', 'apellido', 'firma_imagen_url'],
-        },
+        incluirUsuarioRespuesta(),
       ],
       order: [['fecha_respuesta', 'DESC']],
     });
 
     res.json(respuestas);
   } catch (error) {
-    console.error('❌ Error al obtener respuestas del usuario:', error);
-    res.status(500).json({ mensaje: '❌ Error interno del servidor' });
+    responderError(
+      error,
+      res,
+      'Error al consultar respuestas propias:'
+    );
   }
 };
 
-// ✅ Descargar PDF con firma y nombre del formulario
-export const descargarPDFRespuesta = async (req: Request, res: Response): Promise<void> => {
+// ============================================================
+// 6. DESCARGAR PDF DE UNA RESPUESTA AUTORIZADA
+// ============================================================
+
+export const descargarPDFRespuesta = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
   try {
-    const { id } = req.params;
+    const usuario = await autorizarLecturaFormulario(req);
 
-    const respuesta = await RespuestaFormulario.findByPk(id, {
-      include: [
-        {
-          model: Usuario,
-          as: 'usuario',
-          attributes: ['id', 'nombre', 'apellido', 'firma_imagen_url'],
-        },
-        {
-          model: Formulario,
-          as: 'formulario',
-          attributes: ['id', 'nombre'],
-        },
-      ],
-    });
+    const respuestaId = convertirId(req.params.id);
 
-    if (!respuesta) {
-      res.status(404).json({ mensaje: '❌ Respuesta no encontrada' });
-      return;
-    }
-
-    const usuarioAutenticado = (req as any).usuario;
-
-    if (!usuarioAutenticado?.id) {
-      res.status(401).json({ mensaje: 'Usuario no autenticado.' });
-      return;
-    }
-
-    const esAdministrador = Number(usuarioAutenticado.rol_id) === 1;
-
-    if (
-      !esAdministrador &&
-      (
-        respuesta.usuario_id == null ||
-        String(respuesta.usuario_id) !== String(usuarioAutenticado.id)
-      )
-    ) {
-      res.status(403).json({
-        mensaje: 'No tienes autorización para descargar esta respuesta.',
+    if (!respuestaId) {
+      res.status(400).json({
+        mensaje: 'ID de respuesta inválido.',
       });
       return;
     }
 
-    const doc = new PDFDocument({ margin: 50 });
-    const pdfPath = path.join(__dirname, `../../temp/resp_formulario_${respuesta.id}.pdf`);
-    const writeStream = fs.createWriteStream(pdfPath);
-    doc.pipe(writeStream);
+    const respuesta = await buscarRespuestaAutorizada(
+      respuestaId,
+      usuario
+    );
 
-    const nombreFormulario = respuesta.formulario?.nombre || 'Formulario sin nombre';
-    doc.fontSize(18).text(`${nombreFormulario}`, { align: 'center' }).moveDown(1.5);
+    const doc = new PDFDocument({
+      margin: 50,
+    });
 
-    doc.fontSize(12)
-      .text(`ID Respuesta: ${respuesta.id}`)
-      .text(`Usuario: ${respuesta.usuario?.nombre} ${respuesta.usuario?.apellido}`)
-      .text(`Fecha: ${new Date(respuesta.fecha_respuesta).toLocaleString('es-CL')}`)
-      .moveDown();
+    doc.on('error', (error: Error) => {
+      console.error(
+        'Error al generar PDF de formulario:',
+        error
+      );
 
-    doc.fontSize(14).text('Respuestas:', { underline: true }).moveDown(0.5);
-    doc.fontSize(12);
-
-    for (const [pregunta, valor] of Object.entries(respuesta.respuestas_json || {})) {
-      let textoRespuesta = '';
-
-      if (typeof valor === 'boolean') {
-        textoRespuesta = valor ? '✅ Sí' : '❌ No';
-      } else if (typeof valor === 'object') {
-        textoRespuesta = JSON.stringify(valor);
-      } else {
-        textoRespuesta = String(valor);
-      }
-
-      doc.text(`• ${pregunta}: ${textoRespuesta}`);
-    }
-
-    // Firma (centrada al pie)
-    if (respuesta.usuario?.firma_imagen_url) {
-      const firmaRelativa = respuesta.usuario.firma_imagen_url.startsWith('/')
-        ? respuesta.usuario.firma_imagen_url
-        : `/${respuesta.usuario.firma_imagen_url}`;
-      const firmaPath = path.resolve(__dirname, `../../${firmaRelativa}`);
-
-      if (fs.existsSync(firmaPath)) {
-        const firmaY = doc.page.height - 140;
-
-        doc.fontSize(12).text(
-          `${respuesta.usuario.nombre} ${respuesta.usuario.apellido}`,
-          50,
-          firmaY,
-          { align: 'center', width: doc.page.width - 100 }
-        );
-
-        doc.image(firmaPath, (doc.page.width - 220) / 2, firmaY + 18, {
-          width: 220,
-          height: 75,
+      if (!res.headersSent) {
+        res.status(500).json({
+          mensaje: 'Error al generar el PDF.',
         });
       } else {
-        console.warn(`⚠️ Imagen de firma no encontrada en: ${firmaPath}`);
+        res.destroy(error);
+      }
+    });
+
+    res.setHeader(
+      'Content-Type',
+      'application/pdf'
+    );
+
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="respuesta_formulario_${respuesta.id}.pdf"`
+    );
+
+    res.setHeader(
+      'Cache-Control',
+      'no-store'
+    );
+
+    doc.pipe(res);
+
+    const nombreFormulario =
+      respuesta.formulario?.nombre ||
+      'Formulario sin nombre';
+
+    const nombreUsuario = [
+      respuesta.usuario?.nombre,
+      respuesta.usuario?.apellido,
+    ]
+      .filter(Boolean)
+      .join(' ') || 'Usuario no disponible';
+
+    doc
+      .fontSize(18)
+      .text(nombreFormulario, {
+        align: 'center',
+      })
+      .moveDown(1.5);
+
+    doc
+      .fontSize(12)
+      .text(`ID Respuesta: ${respuesta.id}`)
+      .text(`Usuario: ${nombreUsuario}`)
+      .text(
+        `Fecha: ${
+          respuesta.fecha_respuesta
+            ? new Date(respuesta.fecha_respuesta)
+                .toLocaleString('es-CL')
+            : 'No disponible'
+        }`
+      )
+      .moveDown();
+
+    doc
+      .fontSize(14)
+      .text('Respuestas:', {
+        underline: true,
+      })
+      .moveDown(0.5);
+
+    doc.fontSize(12);
+
+    const respuestasJson =
+      respuesta.respuestas_json &&
+      typeof respuesta.respuestas_json === 'object' &&
+      !Array.isArray(respuesta.respuestas_json)
+        ? respuesta.respuestas_json
+        : {};
+
+    for (
+      const [pregunta, valor]
+      of Object.entries(respuestasJson)
+    ) {
+      let textoRespuesta: string;
+
+      if (typeof valor === 'boolean') {
+        textoRespuesta = valor ? 'Sí' : 'No';
+      } else if (
+        valor !== null &&
+        typeof valor === 'object'
+      ) {
+        textoRespuesta = JSON.stringify(valor);
+      } else {
+        textoRespuesta = String(valor ?? '');
+      }
+
+      doc.text(
+        `• ${pregunta}: ${textoRespuesta}`
+      );
+    }
+
+    // --------------------------------------------------------
+    // IMAGEN DE FIRMA
+    // --------------------------------------------------------
+    // Se incluye únicamente cuando la respuesta registra
+    // estado firmado.
+    //
+    // La imagen es una representación visual. No sustituye
+    // la validación de una firma electrónica registrada.
+    // --------------------------------------------------------
+
+    if (
+      respuesta.estado_firma === 'firmado' &&
+      respuesta.usuario?.firma_imagen_url
+    ) {
+      const rutaImagen =
+        respuesta.usuario.firma_imagen_url;
+
+      if (typeof rutaImagen === 'string') {
+        const directorioProyecto = path.resolve(
+          __dirname,
+          '../..'
+        );
+
+        const firmaPath = path.resolve(
+          directorioProyecto,
+          rutaImagen.replace(/^[/\\]+/, '')
+        );
+
+        const rutaRelativa = path.relative(
+          directorioProyecto,
+          firmaPath
+        );
+
+        const dentroDelProyecto =
+          rutaRelativa !== '..' &&
+          !rutaRelativa.startsWith(`..${path.sep}`) &&
+          !path.isAbsolute(rutaRelativa);
+
+        if (
+          dentroDelProyecto &&
+          fs.existsSync(firmaPath)
+        ) {
+          try {
+            doc.moveDown(2);
+
+            doc
+              .fontSize(12)
+              .text(nombreUsuario, {
+                align: 'center',
+              })
+              .moveDown(0.5);
+
+            doc.image(firmaPath, {
+              fit: [220, 75],
+              align: 'center',
+            });
+          } catch (errorImagen) {
+            console.error(
+              'No fue posible insertar la imagen de firma:',
+              errorImagen
+            );
+          }
+        }
       }
     }
 
     doc.end();
-
-    writeStream.on('finish', () => {
-      res.download(pdfPath, `respuesta_formulario_${respuesta.id}.pdf`, (err) => {
-        if (err) console.error('❌ Error al enviar PDF:', err);
-        fs.unlinkSync(pdfPath);
-      });
-    });
   } catch (error) {
-    console.error('❌ Error al generar PDF con firma:', error);
-    res.status(500).json({ mensaje: '❌ Error interno al generar PDF con firma' });
+    responderError(
+      error,
+      res,
+      'Error al descargar PDF de formulario:'
+    );
   }
 };
