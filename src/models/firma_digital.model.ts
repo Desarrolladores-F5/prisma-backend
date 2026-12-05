@@ -43,7 +43,7 @@ export function initFirmaDigital(sequelize: Sequelize): void {
           key: 'id',
         },
         onUpdate: 'CASCADE',
-        onDelete: 'CASCADE',
+        onDelete: 'RESTRICT',
       },
       documento_id: {
         type: DataTypes.INTEGER.UNSIGNED,
