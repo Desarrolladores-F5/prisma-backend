@@ -4,6 +4,9 @@ import request from 'supertest';
 import jwt from 'jsonwebtoken';
 
 vi.mock('../src/models', () => ({
+  Usuario: {
+    findByPk: vi.fn(),
+  },
   FirmaDigital: {
     create: vi.fn(),
   },
@@ -16,7 +19,7 @@ vi.mock('../src/models', () => ({
   },
 }));
 
-import { FirmaDigital, RelDocumentoUsuario } from '../src/models';
+import { FirmaDigital, RelDocumentoUsuario, Usuario } from '../src/models';
 import { validarToken } from '../src/middlewares/validarToken';
 import { crearFirma } from '../src/controllers/firma_digital.controller';
 
@@ -39,6 +42,13 @@ describe('Seguridad - autorización para firmar documentos', () => {
     vi.clearAllMocks();
 
     vi.mocked(RelDocumentoUsuario.findOne).mockResolvedValue(null);
+
+    vi.mocked(Usuario.findByPk).mockResolvedValue({
+      id: 12,
+      rol_id: 3,
+      activo: true,
+      faena_id: 5,
+    } as any);
   });
 
   afterAll(() => {

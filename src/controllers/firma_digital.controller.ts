@@ -1,20 +1,19 @@
 /**
- * src/controllers/firma_digital.controller.ts
- *
- * Controlador de firmas digitales de PRISMA.
+ * PRISMA - Controlador de firmas digitales.
  *
  * Seguridad:
- * - Autorización basada en el usuario vigente en MySQL.
- * - Aislamiento empresarial para administradores internos.
- * - Acceso exclusivo a firmas propias para supervisores y trabajadores.
- * - Exclusión de información sensible en listados.
- * - Conservación de las firmas: eliminación física deshabilitada.
- * - Validación de identidad y asignación documental en la creación.
+ * - Identidad y vigencia verificadas en MySQL.
+ * - Listado restringido por empresa o por firmante.
+ * - Documentos: comprobación de asignación.
+ * - Formularios: comprobación de propietario y faena.
+ * - Registro transaccional de firmas de formularios.
+ * - Eliminación física deshabilitada.
  */
 
 import type { Request, Response } from 'express';
 
 import {
+  sequelize,
   FirmaDigital,
   RespuestaFormulario,
   RelDocumentoUsuario,
@@ -34,33 +33,33 @@ type RequestAutenticada = Request & {
   };
 };
 
-const identificadorValido = (valor: unknown): valor is number =>
+const idValido = (valor: unknown): valor is number =>
   typeof valor === 'number' &&
   Number.isSafeInteger(valor) &&
   valor > 0;
 
+const atributosListado = [
+  'id',
+  'firmante_id',
+  'fecha',
+  'tipo_firma',
+];
+
 /**
- * Obtener firmas digitales autorizadas.
+ * Listar firmas autorizadas.
  *
- * Administrador interno:
- *   Firmas de usuarios activos pertenecientes a su empresa.
- *
- * Supervisor y trabajador:
- *   Únicamente sus propias firmas.
- *
- * Administradores externos:
- *   Sin acceso a este endpoint interno.
- *
- * No se exponen hashes, imágenes ni metadatos.
+ * Administrador: firmas de su empresa.
+ * Supervisor y trabajador: firmas propias.
  */
 export const obtenerFirmas = async (
   req: Request,
   res: Response
 ): Promise<void> => {
   try {
-    const usuarioId = (req as RequestAutenticada).usuario?.id;
+    const usuarioId =
+      (req as RequestAutenticada).usuario?.id;
 
-    if (!identificadorValido(usuarioId)) {
+    if (!idValido(usuarioId)) {
       res.status(401).json({
         mensaje: 'Usuario no autenticado.',
       });
@@ -82,36 +81,26 @@ export const obtenerFirmas = async (
       return;
     }
 
-    const atributosPublicos = [
-      'id',
-      'firmante_id',
-      'fecha',
-      'tipo_firma',
-    ];
-
     if (usuario.rol_id === 1) {
-      const empresaId = await obtenerEmpresaUsuarioInterno(usuarioId);
+      const empresaId =
+        await obtenerEmpresaUsuarioInterno(usuarioId);
 
       const firmas = await FirmaDigital.findAll({
-        attributes: atributosPublicos,
+        attributes: atributosListado,
         include: [
           {
             model: Usuario,
             as: 'firmante',
             attributes: [],
             required: true,
-            where: {
-              activo: true,
-            },
+            where: { activo: true },
             include: [
               {
                 model: Faena,
                 as: 'faena',
                 attributes: [],
                 required: true,
-                where: {
-                  empresa_id: empresaId,
-                },
+                where: { empresa_id: empresaId },
               },
             ],
           },
@@ -124,10 +113,8 @@ export const obtenerFirmas = async (
     }
 
     const firmas = await FirmaDigital.findAll({
-      attributes: atributosPublicos,
-      where: {
-        firmante_id: usuarioId,
-      },
+      attributes: atributosListado,
+      where: { firmante_id: usuarioId },
       order: [['fecha', 'DESC']],
     });
 
@@ -151,15 +138,10 @@ export const obtenerFirmas = async (
 };
 
 /**
- * Crear una firma digital.
+ * Crear firma digital.
  *
- * Se conserva la lógica existente para evitar
- * modificar el circuito de registro ya probado.
- *
- * La identidad del firmante debe coincidir con
- * el usuario autenticado.
- *
- * Para documentos se comprueba la asignación.
+ * Solo se aceptan entidades que disponen
+ * de comprobaciones de autorización.
  */
 export const crearFirma = async (
   req: Request,
@@ -172,8 +154,7 @@ export const crearFirma = async (
       Array.isArray(req.body)
     ) {
       res.status(400).json({
-        mensaje:
-          'No se recibió información válida para registrar la firma.',
+        mensaje: 'Datos de firma inválidos.',
       });
       return;
     }
@@ -186,22 +167,10 @@ export const crearFirma = async (
       firma_imagen_url,
     } = req.body;
 
-    if (
-      !firmante_id ||
-      !hash_firma ||
-      !tipo_firma
-    ) {
-      res.status(400).json({
-        mensaje:
-          'Faltan campos requeridos para registrar la firma digital.',
-      });
-      return;
-    }
-
-    const usuarioAutenticadoId =
+    const usuarioId =
       (req as RequestAutenticada).usuario?.id;
 
-    if (!usuarioAutenticadoId) {
+    if (!idValido(usuarioId)) {
       res.status(401).json({
         mensaje: 'Usuario no autenticado.',
       });
@@ -209,47 +178,87 @@ export const crearFirma = async (
     }
 
     if (
-      String(firmante_id) !==
-      String(usuarioAutenticadoId)
+      String(firmante_id) !== String(usuarioId)
     ) {
       res.status(403).json({
         mensaje:
-          'No tienes autorización para registrar firmas de otro usuario.',
+          'No puedes registrar firmas de otro usuario.',
       });
       return;
     }
 
     if (
-      tipo_firma === 'firma_documento' &&
-      metadata?.entidad !== 'documento'
+      typeof hash_firma !== 'string' ||
+      hash_firma.trim().length === 0 ||
+      typeof tipo_firma !== 'string' ||
+      tipo_firma.trim().length === 0 ||
+      !metadata ||
+      typeof metadata !== 'object' ||
+      Array.isArray(metadata)
     ) {
       res.status(400).json({
-        mensaje:
-          'Una firma documental debe estar asociada a un documento válido.',
+        mensaje: 'Datos requeridos de firma inválidos.',
       });
       return;
     }
 
-    if (metadata?.entidad === 'documento') {
-      const documentoId = Number(
-        metadata?.entidad_id
-      );
+    const entidad = metadata.entidad;
 
-      if (
-        !Number.isSafeInteger(documentoId) ||
-        documentoId <= 0
-      ) {
-        res.status(400).json({
-          mensaje: 'Identificador de documento inválido.',
-        });
-        return;
-      }
+    if (
+      entidad !== 'documento' &&
+      entidad !== 'respuesta_formulario'
+    ) {
+      res.status(400).json({
+        mensaje:
+          'Tipo de entidad no autorizado para firma digital.',
+      });
+      return;
+    }
 
+    const entidadId = Number(metadata.entidad_id);
+
+    if (!idValido(entidadId)) {
+      res.status(400).json({
+        mensaje: 'Identificador de entidad inválido.',
+      });
+      return;
+    }
+
+    const usuario = await Usuario.findByPk(usuarioId, {
+      attributes: ['id', 'rol_id', 'activo', 'faena_id'],
+    });
+
+    if (
+      !usuario ||
+      usuario.activo !== true ||
+      ![1, 2, 3].includes(usuario.rol_id)
+    ) {
+      res.status(403).json({
+        mensaje:
+          'Usuario sin autorización vigente para firmar.',
+      });
+      return;
+    }
+
+    const datosFirma = {
+      firmante_id: usuarioId,
+      hash_firma,
+      tipo_firma,
+      metadata,
+      firma_imagen_url,
+      fecha: new Date(),
+    };
+
+    /**
+     * Firma documental:
+     * se exige una asignación al usuario.
+     */
+    if (entidad === 'documento') {
       const asignacion =
         await RelDocumentoUsuario.findOne({
           where: {
-            documento_id: documentoId,
-            usuario_id: usuarioAutenticadoId,
+            documento_id: entidadId,
+            usuario_id: usuarioId,
           },
         });
 
@@ -260,34 +269,117 @@ export const crearFirma = async (
         });
         return;
       }
+
+      const nuevaFirma = await FirmaDigital.create({
+        ...datosFirma,
+        documento_id: entidadId,
+      });
+
+      res.status(201).json(nuevaFirma);
+      return;
     }
 
-    const nuevaFirma = await FirmaDigital.create({
-      firmante_id,
-      hash_firma,
-      tipo_firma,
-      metadata,
-      firma_imagen_url,
-      fecha: new Date(),
-    });
+    /**
+     * Firma de respuesta de formulario:
+     * búsqueda, autorización, creación y
+     * cambio de estado en una transacción.
+     */
+    const resultado = await sequelize.transaction(
+      async (transaction) => {
+        const respuesta =
+          await RespuestaFormulario.findOne({
+            where: {
+              id: entidadId,
+            },
+            include: [
+              {
+                association: 'formulario',
+                required: true,
+              },
+            ],
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          });
 
-    if (
-      metadata?.entidad === 'respuesta_formulario' &&
-      metadata?.entidad_id
-    ) {
-      await RespuestaFormulario.update(
-        {
-          estado_firma: 'firmado',
-        },
-        {
-          where: {
-            id: metadata.entidad_id,
-          },
+        if (!respuesta) {
+          return {
+            estado: 404,
+            mensaje: 'Respuesta de formulario no encontrada.',
+          };
         }
-      );
+
+        if (
+          respuesta.usuario_id == null ||
+          Number(respuesta.usuario_id) !== usuarioId
+        ) {
+          return {
+            estado: 403,
+            mensaje:
+              'No tienes autorización para firmar esta respuesta.',
+          };
+        }
+
+        if (
+          respuesta.activo !== true ||
+          !respuesta.formulario ||
+          respuesta.formulario.activo !== true ||
+          !idValido(usuario.faena_id) ||
+          Number(respuesta.formulario.faena_id) !==
+            usuario.faena_id
+        ) {
+          return {
+            estado: 403,
+            mensaje:
+              'La respuesta o el formulario no está autorizado.',
+          };
+        }
+
+        if (respuesta.estado_firma === 'firmado') {
+          return {
+            estado: 409,
+            mensaje: 'La respuesta ya se encuentra firmada.',
+          };
+        }
+
+        const nuevaFirma = await FirmaDigital.create(
+          datosFirma,
+          { transaction }
+        );
+
+        const [actualizadas] =
+          await RespuestaFormulario.update(
+            { estado_firma: 'firmado' },
+            {
+              where: {
+                id: entidadId,
+                usuario_id: usuarioId,
+                activo: true,
+              },
+              transaction,
+            }
+          );
+
+        if (actualizadas !== 1) {
+          throw new Error(
+            'No fue posible actualizar el estado de la respuesta.'
+          );
+        }
+
+        return {
+          estado: 201,
+          firma: nuevaFirma,
+        };
+      }
+    );
+
+    if ('mensaje' in resultado) {
+      res.status(resultado.estado).json({
+        mensaje: resultado.mensaje,
+      });
+      return;
     }
 
-    res.status(201).json(nuevaFirma);
+    res.status(201).json(resultado.firma);
   } catch {
     console.error(
       'Error interno al registrar una firma digital.'
@@ -300,15 +392,8 @@ export const crearFirma = async (
 };
 
 /**
- * Eliminar una firma digital.
- *
- * Operación deshabilitada temporalmente.
- *
- * Las firmas se conservan como evidencia
- * hasta implementar una política formal
- * de conservación, revocación y auditoría.
- *
- * No se ejecuta DELETE ni destroy en MySQL.
+ * Las firmas no pueden eliminarse físicamente
+ * mediante este endpoint.
  */
 export const eliminarFirma = async (
   _req: Request,
