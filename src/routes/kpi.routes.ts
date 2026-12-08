@@ -1,0 +1,75 @@
+// src/routes/kpi.routes.ts
+
+import { Router } from 'express';
+
+import {
+  validarToken,
+  esAdministrador,
+} from '../middlewares/validarToken';
+
+import {
+  crearKpi,
+  listarKpis,
+  crearVariableKpi,
+  listarVariablesKpi,
+  configurarFormulaKpiHttp,
+} from '../controllers/kpi.controller';
+
+const router = Router();
+
+/**
+ * GET /api/kpis
+ * Lista los indicadores de la empresa autorizada.
+ */
+router.get(
+  '/',
+  validarToken,
+  esAdministrador,
+  listarKpis
+);
+
+/**
+ * POST /api/kpis
+ * Crea un indicador para la empresa autorizada.
+ */
+router.post(
+  '/',
+  validarToken,
+  esAdministrador,
+  crearKpi
+);
+
+/**
+ * GET /api/kpis/:kpiId/variables
+ * Consulta las variables de un KPI autorizado.
+ */
+router.get(
+  '/:kpiId/variables',
+  validarToken,
+  esAdministrador,
+  listarVariablesKpi
+);
+
+/**
+ * POST /api/kpis/:kpiId/variables
+ * Crea una variable manual en un KPI autorizado.
+ */
+router.post(
+  '/:kpiId/variables',
+  validarToken,
+  esAdministrador,
+  crearVariableKpi
+);
+
+/**
+ * PUT /api/kpis/:kpiId/formula
+ * Configura y versiona la fórmula de un KPI autorizado.
+ */
+router.put(
+  '/:kpiId/formula',
+  validarToken,
+  esAdministrador,
+  configurarFormulaKpiHttp
+);
+
+export default router;

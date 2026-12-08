@@ -43,6 +43,12 @@ import {
   AcreditacionDocumentalExterna,
 } from './acreditacion_documental_externa.model';
 
+import { initKpiDefinicion, KpiDefinicion } from './kpi_definicion.model';
+import { initKpiVariable, KpiVariable } from './kpi_variable.model';
+import { initKpiPeriodo, KpiPeriodo } from './kpi_periodo.model';
+import { initKpiValorVariable, KpiValorVariable } from './kpi_valor_variable.model';
+import { initKpiMeta, KpiMeta } from './kpi_meta.model';
+
 // Inicialización de modelos
 initRol(sequelize);
 initUsuario(sequelize);
@@ -65,6 +71,12 @@ initContratoExterno(sequelize);
 initContratoExternoTrabajador(sequelize);
 initUsuarioEmpresaExterna(sequelize);
 initAcreditacionDocumentalExterna(sequelize);
+initKpiDefinicion(sequelize);
+initKpiVariable(sequelize);
+initKpiPeriodo(sequelize);
+initKpiValorVariable(sequelize);
+initKpiMeta(sequelize);
+
 
 // Relaciones generales
 Usuario.belongsTo(Rol, { foreignKey: 'rol_id', as: 'rol' });
@@ -352,6 +364,88 @@ Usuario.hasMany(AcreditacionDocumentalExterna, {
   as: 'acreditaciones_revisadas',
 });
 
+// =========================================================
+// PRISMA KPIs - Relaciones Sequelize
+// La integridad compuesta se conserva en MySQL.
+// =========================================================
+
+KpiDefinicion.belongsTo(Empresa, {
+  foreignKey: 'empresa_id',
+  as: 'empresa',
+  constraints: false,
+});
+Empresa.hasMany(KpiDefinicion, {
+  foreignKey: 'empresa_id',
+  as: 'kpis',
+  constraints: false,
+});
+
+KpiDefinicion.belongsTo(Faena, {
+  foreignKey: 'faena_id',
+  as: 'faena',
+  constraints: false,
+});
+Faena.hasMany(KpiDefinicion, {
+  foreignKey: 'faena_id',
+  as: 'kpis',
+  constraints: false,
+});
+
+KpiVariable.belongsTo(KpiDefinicion, {
+  foreignKey: 'kpi_id',
+  as: 'kpi',
+  constraints: false,
+});
+KpiDefinicion.hasMany(KpiVariable, {
+  foreignKey: 'kpi_id',
+  as: 'variables',
+  constraints: false,
+});
+
+KpiPeriodo.belongsTo(KpiDefinicion, {
+  foreignKey: 'kpi_id',
+  as: 'kpi',
+  constraints: false,
+});
+KpiDefinicion.hasMany(KpiPeriodo, {
+  foreignKey: 'kpi_id',
+  as: 'periodos',
+  constraints: false,
+});
+
+KpiValorVariable.belongsTo(KpiPeriodo, {
+  foreignKey: 'periodo_id',
+  as: 'periodo',
+  constraints: false,
+});
+KpiPeriodo.hasMany(KpiValorVariable, {
+  foreignKey: 'periodo_id',
+  as: 'valores',
+  constraints: false,
+});
+
+KpiValorVariable.belongsTo(KpiVariable, {
+  foreignKey: 'variable_id',
+  as: 'variable',
+  constraints: false,
+});
+KpiVariable.hasMany(KpiValorVariable, {
+  foreignKey: 'variable_id',
+  as: 'valores',
+  constraints: false,
+});
+
+KpiMeta.belongsTo(KpiDefinicion, {
+  foreignKey: 'kpi_id',
+  as: 'kpi',
+  constraints: false,
+});
+KpiDefinicion.hasMany(KpiMeta, {
+  foreignKey: 'kpi_id',
+  as: 'metas',
+  constraints: false,
+});
+
 // Exportación de modelos
 export {
   sequelize,
@@ -381,4 +475,9 @@ export {
   ContratoExternoTrabajador,
   UsuarioEmpresaExterna,
   AcreditacionDocumentalExterna,
+  KpiDefinicion,
+  KpiVariable,
+  KpiPeriodo,
+  KpiValorVariable,
+  KpiMeta,
 };
