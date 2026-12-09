@@ -13,6 +13,7 @@ import {
   crearVariableKpi,
   listarVariablesKpi,
   configurarFormulaKpiHttp,
+  crearPeriodoKpiHttp,
 } from '../controllers/kpi.controller';
 
 const router = Router();
@@ -70,6 +71,17 @@ router.put(
   validarToken,
   esAdministrador,
   configurarFormulaKpiHttp
+);
+
+/**
+ * POST /api/kpis/:kpiId/periodos
+ * Crea un período borrador de un KPI autorizado.
+ */
+router.post(
+  '/:kpiId/periodos',
+  validarToken,
+  esAdministrador,
+  crearPeriodoKpiHttp
 );
 
 export default router;

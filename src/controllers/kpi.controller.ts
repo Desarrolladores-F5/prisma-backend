@@ -27,6 +27,11 @@ import {
   ErrorAsignacionDocumental,
 } from '../services/asignacionDocumental.service';
 
+import {
+  crearKpiPeriodo,
+  ErrorKpiPeriodo,
+} from '../services/kpiPeriodos.service';
+
 /**
  * Obtiene el ID del usuario autenticado.
  * Nunca utiliza datos enviados por el cliente.
@@ -83,6 +88,7 @@ const manejarErrorKpi = (
   if (
     error instanceof ErrorKpiDefinicion ||
     error instanceof ErrorKpiVariable ||
+    error instanceof ErrorKpiPeriodo ||
     error instanceof ErrorConfiguracionFormulaKpi ||
     error instanceof ErrorAsignacionDocumental
   ) {
@@ -356,5 +362,63 @@ export const configurarFormulaKpiHttp = async (
     });
   } catch (error: unknown) {
     manejarErrorKpi(error, res, 'configurar fórmula de');
+  }
+};
+
+
+/**
+ * POST /api/kpis/:kpiId/periodos
+ *
+ * Crea un período borrador en un KPI autorizado.
+ *
+ * La empresa se obtiene desde la identidad autenticada.
+ * El servicio valida fechas, pertenencia y concurrencia.
+ */
+export const crearPeriodoKpiHttp = async (
+  req: RequestConUsuario,
+  res: Response
+): Promise<void> => {
+  const administradorId = obtenerAdministradorId(req);
+
+  if (administradorId === null) {
+    res.status(401).json({
+      mensaje: 'Identidad de usuario inválida.',
+    });
+    return;
+  }
+
+  const kpiId = obtenerIdKpi(req.params.kpiId);
+
+  if (kpiId === null) {
+    res.status(400).json({
+      mensaje: 'Identificador de KPI inválido.',
+    });
+    return;
+  }
+
+  try {
+    const periodo = await crearKpiPeriodo(
+      administradorId,
+      kpiId,
+      req.body
+    );
+
+    res.status(201).json({
+      mensaje: 'Período KPI creado correctamente.',
+      periodo: {
+        id: periodo.id,
+        kpi_id: periodo.kpi_id,
+        periodo_inicio: periodo.periodo_inicio,
+        periodo_fin: periodo.periodo_fin,
+        resultado: periodo.resultado,
+        formula_utilizada: periodo.formula_utilizada,
+        version_formula: periodo.version_formula,
+        estado: periodo.estado,
+        fecha_calculo: periodo.fecha_calculo,
+        fecha_creacion: periodo.fecha_creacion,
+      },
+    });
+  } catch (error: unknown) {
+    manejarErrorKpi(error, res, 'crear período de');
   }
 };
