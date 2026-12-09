@@ -16,6 +16,9 @@ import {
   crearPeriodoKpiHttp,
   registrarValorKpiHttp,
   calcularPeriodoKpiHttp,
+  crearMetaKpiHttp,
+  consultarCumplimientoKpiHttp,
+  consultarHistorialKpiHttp,
 } from '../controllers/kpi.controller';
 
 const router = Router();
@@ -104,6 +107,36 @@ router.post(
   validarToken,
   esAdministrador,
   calcularPeriodoKpiHttp
+);
+
+/**
+ * POST /api/kpis/:kpiId/metas
+ */
+router.post(
+  '/:kpiId/metas',
+  validarToken,
+  esAdministrador,
+  crearMetaKpiHttp
+);
+
+/**
+ * GET /api/kpis/:kpiId/periodos/:periodoId/cumplimiento
+ */
+router.get(
+  '/:kpiId/periodos/:periodoId/cumplimiento',
+  validarToken,
+  esAdministrador,
+  consultarCumplimientoKpiHttp
+);
+
+/**
+ * GET /api/kpis/:kpiId/historial
+ */
+router.get(
+  '/:kpiId/historial',
+  validarToken,
+  esAdministrador,
+  consultarHistorialKpiHttp
 );
 
 export default router;

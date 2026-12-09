@@ -28,6 +28,17 @@ import {
 } from '../services/asignacionDocumental.service';
 
 import {
+  consultarHistorialKpi,
+  ErrorKpiHistorial,
+} from '../services/kpiHistorial.service';
+
+import {
+  crearMetaKpi,
+  consultarCumplimientoKpi,
+  ErrorKpiMeta,
+} from '../services/kpiMetas.service';
+
+import {
   registrarValorVariableKpi,
   calcularResultadoPeriodoKpi,
   ErrorKpiResultado,
@@ -96,6 +107,8 @@ const manejarErrorKpi = (
     error instanceof ErrorKpiVariable ||
     error instanceof ErrorKpiPeriodo ||
     error instanceof ErrorKpiResultado ||
+    error instanceof ErrorKpiMeta ||
+    error instanceof ErrorKpiHistorial ||
     error instanceof ErrorConfiguracionFormulaKpi ||
     error instanceof ErrorAsignacionDocumental
   ) {
@@ -557,5 +570,145 @@ export const calcularPeriodoKpiHttp = async (
     });
   } catch (error: unknown) {
     manejarErrorKpi(error, res, 'calcular resultado de');
+  }
+};
+
+
+/**
+ * POST /api/kpis/:kpiId/metas
+ *
+ * Registra una meta para un KPI de la empresa autorizada.
+ */
+export const crearMetaKpiHttp = async (
+  req: RequestConUsuario,
+  res: Response
+): Promise<void> => {
+  const administradorId = obtenerAdministradorId(req);
+
+  if (administradorId === null) {
+    res.status(401).json({
+      mensaje: 'Identidad de usuario inválida.',
+    });
+    return;
+  }
+
+  const kpiId = obtenerIdKpi(req.params.kpiId);
+
+  if (kpiId === null) {
+    res.status(400).json({
+      mensaje: 'Identificador de KPI inválido.',
+    });
+    return;
+  }
+
+  try {
+    const meta = await crearMetaKpi(
+      administradorId,
+      kpiId,
+      req.body
+    );
+
+    res.status(201).json({
+      mensaje: 'Meta KPI creada correctamente.',
+      meta: {
+        id: meta.id,
+        kpi_id: meta.kpi_id,
+        valor_objetivo: meta.valor_objetivo,
+        criterio: meta.criterio,
+        fecha_inicio: meta.fecha_inicio,
+        fecha_fin: meta.fecha_fin,
+        fecha_creacion: meta.fecha_creacion,
+      },
+    });
+  } catch (error: unknown) {
+    manejarErrorKpi(error, res, 'crear meta de');
+  }
+};
+
+/**
+ * GET /api/kpis/:kpiId/periodos/:periodoId/cumplimiento
+ *
+ * Consulta el cumplimiento, sin modificar el período.
+ */
+export const consultarCumplimientoKpiHttp = async (
+  req: RequestConUsuario,
+  res: Response
+): Promise<void> => {
+  const administradorId = obtenerAdministradorId(req);
+
+  if (administradorId === null) {
+    res.status(401).json({
+      mensaje: 'Identidad de usuario inválida.',
+    });
+    return;
+  }
+
+  const kpiId = obtenerIdKpi(req.params.kpiId);
+  const periodoId = obtenerIdKpi(req.params.periodoId);
+
+  if (kpiId === null || periodoId === null) {
+    res.status(400).json({
+      mensaje: 'Identificador KPI o período inválido.',
+    });
+    return;
+  }
+
+  try {
+    const cumplimiento = await consultarCumplimientoKpi(
+      administradorId,
+      kpiId,
+      periodoId
+    );
+
+    res.status(200).json({
+      cumplimiento,
+    });
+  } catch (error: unknown) {
+    manejarErrorKpi(error, res, 'consultar cumplimiento de');
+  }
+};
+
+
+/**
+ * GET /api/kpis/:kpiId/historial
+ *
+ * Consulta períodos del KPI autorizado con paginación.
+ * No modifica datos.
+ */
+export const consultarHistorialKpiHttp = async (
+  req: RequestConUsuario,
+  res: Response
+): Promise<void> => {
+  const administradorId = obtenerAdministradorId(req);
+
+  if (administradorId === null) {
+    res.status(401).json({
+      mensaje: 'Identidad de usuario inválida.',
+    });
+    return;
+  }
+
+  const kpiId = obtenerIdKpi(req.params.kpiId);
+
+  if (kpiId === null) {
+    res.status(400).json({
+      mensaje: 'Identificador de KPI inválido.',
+    });
+    return;
+  }
+
+  try {
+    const historial = await consultarHistorialKpi(
+      administradorId,
+      kpiId,
+      {
+        pagina: req.query.pagina,
+        limite: req.query.limite,
+      }
+    );
+
+    res.status(200).json(historial);
+  } catch (error: unknown) {
+    manejarErrorKpi(error, res, 'consultar historial de');
   }
 };
