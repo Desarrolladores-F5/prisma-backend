@@ -14,6 +14,8 @@ import {
   listarVariablesKpi,
   configurarFormulaKpiHttp,
   crearPeriodoKpiHttp,
+  registrarValorKpiHttp,
+  calcularPeriodoKpiHttp,
 } from '../controllers/kpi.controller';
 
 const router = Router();
@@ -82,6 +84,26 @@ router.post(
   validarToken,
   esAdministrador,
   crearPeriodoKpiHttp
+);
+
+/**
+ * POST /api/kpis/:kpiId/periodos/:periodoId/valores
+ */
+router.post(
+  '/:kpiId/periodos/:periodoId/valores',
+  validarToken,
+  esAdministrador,
+  registrarValorKpiHttp
+);
+
+/**
+ * POST /api/kpis/:kpiId/periodos/:periodoId/calcular
+ */
+router.post(
+  '/:kpiId/periodos/:periodoId/calcular',
+  validarToken,
+  esAdministrador,
+  calcularPeriodoKpiHttp
 );
 
 export default router;

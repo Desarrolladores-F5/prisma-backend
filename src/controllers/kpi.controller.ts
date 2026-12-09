@@ -28,6 +28,12 @@ import {
 } from '../services/asignacionDocumental.service';
 
 import {
+  registrarValorVariableKpi,
+  calcularResultadoPeriodoKpi,
+  ErrorKpiResultado,
+} from '../services/kpiResultados.service';
+
+import {
   crearKpiPeriodo,
   ErrorKpiPeriodo,
 } from '../services/kpiPeriodos.service';
@@ -89,6 +95,7 @@ const manejarErrorKpi = (
     error instanceof ErrorKpiDefinicion ||
     error instanceof ErrorKpiVariable ||
     error instanceof ErrorKpiPeriodo ||
+    error instanceof ErrorKpiResultado ||
     error instanceof ErrorConfiguracionFormulaKpi ||
     error instanceof ErrorAsignacionDocumental
   ) {
@@ -420,5 +427,135 @@ export const crearPeriodoKpiHttp = async (
     });
   } catch (error: unknown) {
     manejarErrorKpi(error, res, 'crear período de');
+  }
+};
+
+
+/**
+ * Valida el identificador de período recibido por URL.
+ */
+const obtenerIdPeriodoKpi = (
+  valor: unknown
+): number | null => obtenerIdKpi(valor);
+
+/**
+ * POST /api/kpis/:kpiId/periodos/:periodoId/valores
+ *
+ * Registra un valor manual en un período borrador.
+ */
+export const registrarValorKpiHttp = async (
+  req: RequestConUsuario,
+  res: Response
+): Promise<void> => {
+  const administradorId = obtenerAdministradorId(req);
+
+  if (administradorId === null) {
+    res.status(401).json({
+      mensaje: 'Identidad de usuario inválida.',
+    });
+    return;
+  }
+
+  const kpiId = obtenerIdKpi(req.params.kpiId);
+  const periodoId = obtenerIdPeriodoKpi(req.params.periodoId);
+
+  if (kpiId === null || periodoId === null) {
+    res.status(400).json({
+      mensaje: 'Identificador KPI o período inválido.',
+    });
+    return;
+  }
+
+  try {
+    const valor = await registrarValorVariableKpi(
+      administradorId,
+      kpiId,
+      periodoId,
+      req.body
+    );
+
+    res.status(201).json({
+      mensaje: 'Valor de variable registrado correctamente.',
+      valor: {
+        id: valor.id,
+        kpi_id: valor.kpi_id,
+        periodo_id: valor.periodo_id,
+        variable_id: valor.variable_id,
+        valor: valor.valor,
+        fecha_registro: valor.fecha_registro,
+      },
+    });
+  } catch (error: unknown) {
+    manejarErrorKpi(error, res, 'registrar valor de');
+  }
+};
+
+/**
+ * POST /api/kpis/:kpiId/periodos/:periodoId/calcular
+ *
+ * Calcula el período con valores guardados en MySQL.
+ * No acepta resultados numéricos del cliente.
+ */
+export const calcularPeriodoKpiHttp = async (
+  req: RequestConUsuario,
+  res: Response
+): Promise<void> => {
+  const administradorId = obtenerAdministradorId(req);
+
+  if (administradorId === null) {
+    res.status(401).json({
+      mensaje: 'Identidad de usuario inválida.',
+    });
+    return;
+  }
+
+  const kpiId = obtenerIdKpi(req.params.kpiId);
+  const periodoId = obtenerIdPeriodoKpi(req.params.periodoId);
+
+  if (kpiId === null || periodoId === null) {
+    res.status(400).json({
+      mensaje: 'Identificador KPI o período inválido.',
+    });
+    return;
+  }
+
+  if (
+    req.body !== undefined &&
+    (
+      typeof req.body !== 'object' ||
+      req.body === null ||
+      Array.isArray(req.body) ||
+      Object.keys(req.body).length !== 0
+    )
+  ) {
+    res.status(400).json({
+      mensaje: 'El cálculo no admite datos enviados por el cliente.',
+    });
+    return;
+  }
+
+  try {
+    const periodo = await calcularResultadoPeriodoKpi(
+      administradorId,
+      kpiId,
+      periodoId
+    );
+
+    res.status(200).json({
+      mensaje: 'Resultado KPI calculado correctamente.',
+      periodo: {
+        id: periodo.id,
+        kpi_id: periodo.kpi_id,
+        periodo_inicio: periodo.periodo_inicio,
+        periodo_fin: periodo.periodo_fin,
+        resultado: periodo.resultado,
+        formula_utilizada: periodo.formula_utilizada,
+        version_formula: periodo.version_formula,
+        estado: periodo.estado,
+        fecha_calculo: periodo.fecha_calculo,
+      },
+    });
+  } catch (error: unknown) {
+    manejarErrorKpi(error, res, 'calcular resultado de');
   }
 };
