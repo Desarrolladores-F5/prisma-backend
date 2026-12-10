@@ -1,3 +1,4 @@
+import { listarValoresPeriodoKpiHttp } from '../controllers/kpi.controller';
 // src/routes/kpi.routes.ts
 
 import { Router } from 'express';
@@ -137,6 +138,16 @@ router.get(
   validarToken,
   esAdministrador,
   consultarHistorialKpiHttp
+);
+
+/**
+ * GET /api/kpis/:kpiId/periodos/:periodoId/valores
+ */
+router.get(
+  '/:kpiId/periodos/:periodoId/valores',
+  validarToken,
+  esAdministrador,
+  listarValoresPeriodoKpiHttp
 );
 
 export default router;

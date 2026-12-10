@@ -431,3 +431,46 @@ export const calcularResultadoPeriodoKpi = async (
     return periodo;
   });
 };
+
+
+/**
+ * Consulta los valores registrados de un período autorizado.
+ * Es de solo lectura y permite consultar períodos borrador,
+ * calculados o cerrados.
+ */
+export const listarValoresPeriodoKpi = async (
+  administradorId: number,
+  kpiId: number,
+  periodoId: number
+): Promise<KpiValorVariable[]> => {
+  validarIdentificadores(administradorId, kpiId, periodoId);
+
+  return sequelize.transaction(async transaction => {
+    await obtenerContexto(
+      administradorId,
+      kpiId,
+      periodoId,
+      transaction
+    );
+
+    return KpiValorVariable.findAll({
+      where: {
+        kpi_id: kpiId,
+        periodo_id: periodoId,
+      },
+      attributes: [
+        'id',
+        'kpi_id',
+        'periodo_id',
+        'variable_id',
+        'valor',
+        'fecha_registro',
+      ],
+      order: [
+        ['variable_id', 'ASC'],
+        ['id', 'ASC'],
+      ],
+      transaction,
+    });
+  });
+};

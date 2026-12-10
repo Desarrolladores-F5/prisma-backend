@@ -1,3 +1,4 @@
+import { listarValoresPeriodoKpi } from '../services/kpiResultados.service';
 // src/controllers/kpi.controller.ts
 
 import type { Response } from 'express';
@@ -710,5 +711,60 @@ export const consultarHistorialKpiHttp = async (
     res.status(200).json(historial);
   } catch (error: unknown) {
     manejarErrorKpi(error, res, 'consultar historial de');
+  }
+};
+
+
+/**
+ * GET /api/kpis/:kpiId/periodos/:periodoId/valores
+ *
+ * Consulta valores previamente registrados.
+ * No permite consultar registros de otras empresas.
+ */
+export const listarValoresPeriodoKpiHttp = async (
+  req: RequestConUsuario,
+  res: Response
+): Promise<void> => {
+  const administradorId = obtenerAdministradorId(req);
+
+  if (administradorId === null) {
+    res.status(401).json({
+      mensaje: 'Identidad de usuario inválida.',
+    });
+    return;
+  }
+
+  const kpiId = obtenerIdKpi(req.params.kpiId);
+  const periodoId = obtenerIdPeriodoKpi(req.params.periodoId);
+
+  if (kpiId === null || periodoId === null) {
+    res.status(400).json({
+      mensaje: 'Identificador KPI o período inválido.',
+    });
+    return;
+  }
+
+  try {
+    const valores = await listarValoresPeriodoKpi(
+      administradorId,
+      kpiId,
+      periodoId
+    );
+
+    res.status(200).json({
+      kpi_id: kpiId,
+      periodo_id: periodoId,
+      total: valores.length,
+      valores: valores.map(valor => ({
+        id: valor.id,
+        kpi_id: valor.kpi_id,
+        periodo_id: valor.periodo_id,
+        variable_id: valor.variable_id,
+        valor: valor.valor,
+        fecha_registro: valor.fecha_registro,
+      })),
+    });
+  } catch (error: unknown) {
+    manejarErrorKpi(error, res, 'consultar valores de');
   }
 };
