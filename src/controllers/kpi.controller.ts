@@ -10,6 +10,7 @@ import type {
 import {
   crearKpiDefinicion,
   listarKpiDefiniciones,
+  consultarDetalleKpi,
   ErrorKpiDefinicion,
 } from '../services/kpiDefiniciones.service';
 
@@ -36,6 +37,7 @@ import {
 import {
   crearMetaKpi,
   consultarCumplimientoKpi,
+  listarMetasKpi,
   ErrorKpiMeta,
 } from '../services/kpiMetas.service';
 
@@ -766,5 +768,114 @@ export const listarValoresPeriodoKpiHttp = async (
     });
   } catch (error: unknown) {
     manejarErrorKpi(error, res, 'consultar valores de');
+  }
+};
+
+
+/**
+ * GET /api/kpis/:kpiId
+ *
+ * Devuelve la configuración de un KPI autorizado.
+ * Incluye fórmula vigente y versión.
+ */
+export const consultarDetalleKpiHttp = async (
+  req: RequestConUsuario,
+  res: Response
+): Promise<void> => {
+  const administradorId = obtenerAdministradorId(req);
+
+  if (administradorId === null) {
+    res.status(401).json({
+      mensaje: 'Identidad de usuario inválida.',
+    });
+    return;
+  }
+
+  const kpiId = obtenerIdKpi(req.params.kpiId);
+
+  if (kpiId === null) {
+    res.status(400).json({
+      mensaje: 'Identificador de KPI inválido.',
+    });
+    return;
+  }
+
+  try {
+    const kpi = await consultarDetalleKpi(
+      administradorId,
+      kpiId
+    );
+
+    res.status(200).json({
+      kpi: {
+        id: kpi.id,
+        nombre: kpi.nombre,
+        descripcion: kpi.descripcion,
+        empresa_id: kpi.empresa_id,
+        faena_id: kpi.faena_id,
+        unidad: kpi.unidad,
+        periodicidad: kpi.periodicidad,
+        formula: kpi.formula,
+        version_formula: kpi.version_formula,
+        tipo_calculo: kpi.tipo_calculo,
+        criterio_agregacion: kpi.criterio_agregacion,
+        activo: kpi.activo,
+        fecha_creacion: kpi.fecha_creacion,
+        fecha_actualizacion: kpi.fecha_actualizacion,
+      },
+    });
+  } catch (error: unknown) {
+    manejarErrorKpi(error, res, 'consultar detalle de');
+  }
+};
+
+
+/**
+ * GET /api/kpis/:kpiId/metas
+ * Lista exclusivamente metas del KPI autorizado.
+ */
+export const listarMetasKpiHttp = async (
+  req: RequestConUsuario,
+  res: Response
+): Promise<void> => {
+  const administradorId = obtenerAdministradorId(req);
+
+  if (administradorId === null) {
+    res.status(401).json({
+      mensaje: 'Identidad de usuario inválida.',
+    });
+    return;
+  }
+
+  const kpiId = obtenerIdKpi(req.params.kpiId);
+
+  if (kpiId === null) {
+    res.status(400).json({
+      mensaje: 'Identificador de KPI inválido.',
+    });
+    return;
+  }
+
+  try {
+    const metas = await listarMetasKpi(
+      administradorId,
+      kpiId
+    );
+
+    res.status(200).json({
+      kpi_id: kpiId,
+      total: metas.length,
+      metas: metas.map(meta => ({
+        id: meta.id,
+        kpi_id: meta.kpi_id,
+        valor_objetivo: meta.valor_objetivo,
+        criterio: meta.criterio,
+        fecha_inicio: meta.fecha_inicio,
+        fecha_fin: meta.fecha_fin,
+        fecha_creacion: meta.fecha_creacion,
+      })),
+    });
+  } catch (error: unknown) {
+    manejarErrorKpi(error, res, 'consultar metas de');
   }
 };

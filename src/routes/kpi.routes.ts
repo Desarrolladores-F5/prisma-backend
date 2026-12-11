@@ -1,3 +1,11 @@
+import {
+  listarMetasKpiHttp,
+} from '../controllers/kpi.controller';
+
+import {
+  consultarDetalleKpiHttp,
+} from '../controllers/kpi.controller';
+
 import { listarValoresPeriodoKpiHttp } from '../controllers/kpi.controller';
 // src/routes/kpi.routes.ts
 
@@ -121,6 +129,16 @@ router.post(
 );
 
 /**
+ * GET /api/kpis/:kpiId/metas
+ */
+router.get(
+  '/:kpiId/metas',
+  validarToken,
+  esAdministrador,
+  listarMetasKpiHttp
+);
+
+/**
  * GET /api/kpis/:kpiId/periodos/:periodoId/cumplimiento
  */
 router.get(
@@ -148,6 +166,17 @@ router.get(
   validarToken,
   esAdministrador,
   listarValoresPeriodoKpiHttp
+);
+
+/**
+ * GET /api/kpis/:kpiId
+ * Consulta individual de configuración y fórmula.
+ */
+router.get(
+  '/:kpiId',
+  validarToken,
+  esAdministrador,
+  consultarDetalleKpiHttp
 );
 
 export default router;

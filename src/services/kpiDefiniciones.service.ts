@@ -325,3 +325,56 @@ export const listarKpiDefiniciones = async (
     ],
   });
 };
+
+
+/**
+ * Consulta la configuración de un KPI autorizado.
+ *
+ * Seguridad:
+ * - Administrador identificado mediante JWT.
+ * - Empresa obtenida desde MySQL, nunca desde el cliente.
+ * - Empresa activa.
+ * - Indicador activo y perteneciente a esa empresa.
+ * - No modifica datos ni versiones de fórmulas.
+ */
+export const consultarDetalleKpi = async (
+  administradorId: number,
+  kpiId: number
+): Promise<KpiDefinicion> => {
+  if (!idValido(administradorId)) {
+    throw new ErrorKpiDefinicion(
+      401,
+      'Identidad de administrador inválida.'
+    );
+  }
+
+  if (!idValido(kpiId)) {
+    throw new ErrorKpiDefinicion(
+      400,
+      'Identificador de KPI inválido.'
+    );
+  }
+
+  const empresaId = await obtenerEmpresaAdministrador(
+    administradorId
+  );
+
+  await verificarEmpresaActiva(empresaId);
+
+  const kpi = await KpiDefinicion.findOne({
+    where: {
+      id: kpiId,
+      empresa_id: empresaId,
+      activo: true,
+    },
+  });
+
+  if (!kpi) {
+    throw new ErrorKpiDefinicion(
+      404,
+      'KPI no encontrado o no disponible.'
+    );
+  }
+
+  return kpi;
+};

@@ -18,6 +18,10 @@ import type {
   KpiCriterioMeta,
 } from '../models/kpi_meta.model';
 
+import {
+  consultarDetalleKpi,
+} from './kpiDefiniciones.service';
+
 export class ErrorKpiMeta extends Error {
   constructor(
     public readonly estadoHttp: number,
@@ -386,5 +390,35 @@ export const consultarCumplimientoKpi = async (
       brecha: Number((resultado - objetivo).toFixed(6)),
       version_formula: Number(periodo.version_formula),
     };
+  });
+};
+
+
+/**
+ * Recupera las metas históricas y vigentes de un KPI.
+ * La empresa y el KPI son autorizados desde MySQL.
+ */
+export const listarMetasKpi = async (
+  administradorId: number,
+  kpiId: number
+): Promise<KpiMeta[]> => {
+  if (!idValido(administradorId)) {
+    throw new ErrorKpiMeta(401, 'Administrador inválido.');
+  }
+
+  if (!idValido(kpiId)) {
+    throw new ErrorKpiMeta(400, 'KPI inválido.');
+  }
+
+  await consultarDetalleKpi(administradorId, kpiId);
+
+  return KpiMeta.findAll({
+    where: {
+      kpi_id: kpiId,
+    },
+    order: [
+      ['fecha_inicio', 'DESC'],
+      ['id', 'DESC'],
+    ],
   });
 };
