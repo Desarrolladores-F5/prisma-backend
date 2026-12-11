@@ -16,3 +16,5 @@
 
 # 🔴 IMPORTANTE: archivos subidos por usuarios
 /uploads
+# Respaldos locales de bases de datos
+/respaldos/
